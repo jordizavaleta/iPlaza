@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es-PE">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1751C5" />
+  <title>Publicar — iPlaza</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon-iplaza.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body data-page="publish">
+  <div id="siteHeaderMount"></div>
+
+  <main class="main-content">
+    <div class="container publish-page-wrap">
+      <div class="publish-card">
+        <h1 class="publish-card-title" id="publishPageTitle">Publicar en iPlaza</h1>
+
+        <!-- Paso 1: Perfil propio de vendedor -->
+        <div id="sellerProfileStep" hidden>
+          <p class="modal-helper" id="sellerProfileHelper">
+            Crea tu perfil de vendedor una sola vez para publicar únicamente en tu propio espacio.
+          </p>
+          <form id="registerStoreForm" class="stack-form">
+            <div class="form-row">
+              <label>Nombre de tu negocio o vendedor *
+                <input type="text" name="name" id="sellerNameInput" required placeholder="Ej. Minimarket Santa María" />
+              </label>
+              <label>Categoría *
+                <select name="category" id="merchantCategorySelect" required></select>
+              </label>
+            </div>
+            <div class="form-row">
+              <label>Tu WhatsApp (Perú) *
+                <input type="tel" name="whatsapp" id="sellerWhatsappInput" required placeholder="944 123 456" pattern="[0-9\s+]{9,15}" />
+              </label>
+              <label>Dirección o referencia (opcional)
+                <input type="text" name="address" id="sellerAddressInput" placeholder="Ej. Av. Larco 850" />
+              </label>
+            </div>
+            <label>Descripción breve (opcional)
+              <textarea name="description" id="sellerDescInput" rows="2" placeholder="¿Qué ofreces?"></textarea>
+            </label>
+            <button type="submit" class="btn-primary btn-full" id="saveSellerBtn">Crear mi perfil y continuar</button>
+          </form>
+        </div>
+
+        <!-- Paso 2: Publicar producto en mi perfil -->
+        <div id="publishProductStep" hidden>
+          <div class="owner-identity-bar" id="ownerIdentityBar"></div>
+
+          <form id="publishProductForm" class="stack-form">
+            <div class="form-row">
+              <label>¿Qué vendes? *
+                <input type="text" name="name" required placeholder="Ej. Arroz Costeño 5 kg" />
+              </label>
+              <label>Precio (S/) *
+                <input type="number" name="price" step="0.10" min="0.50" required placeholder="22.50" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label>Detalle / Presentación *
+                <input type="text" name="unit" required placeholder="Ej. Nuevo · Bolsa 5 kg" />
+              </label>
+              <label>Categoría *
+                <select name="category" id="publishCategorySelect" required></select>
+              </label>
+            </div>
+
+            <div class="upload-field">
+              <span class="upload-field-label">Foto del producto</span>
+              <label class="image-upload-zone" id="imageUploadZone" for="productImageInput">
+                <input type="file" id="productImageInput" name="imageFile" accept="image/*" hidden />
+                <div class="upload-placeholder" id="uploadPlaceholder">
+                  <span class="upload-icon" aria-hidden="true">📷</span>
+                  <strong>Subir foto o imagen del producto</strong>
+                  <small>Toca o arrastra una imagen (JPG, PNG, WebP)</small>
+                </div>
+                <div class="upload-preview" id="uploadPreview" hidden>
+                  <img id="uploadPreviewImg" src="" alt="Vista previa" />
+                  <div class="upload-preview-actions">
+                    <span id="uploadFileName">Imagen seleccionada</span>
+                    <button type="button" class="btn-remove-img" id="removeUploadImgBtn">Quitar foto</button>
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <label>Descripción breve
+              <textarea name="description" rows="2" placeholder="Estado, marca o detalle relevante..."></textarea>
+            </label>
+            <button type="submit" class="btn-primary btn-full">Publicar ahora</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Mis publicaciones en la página de Publicar -->
+      <section class="my-listings-box" id="publishMyListingsBox" hidden>
+        <h2 class="section-title" style="font-size:1.1rem;margin-bottom:12px">Tus publicaciones</h2>
+        <div id="publishMyListingsList"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="siteFooterMount"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

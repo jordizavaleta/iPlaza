@@ -1,0 +1,18 @@
+{
+  "name": "iPlaza — Encuentra lo que buscas.",
+  "short_name": "iPlaza",
+  "description": "Plataforma digital local de Trujillo para descubrir productos, comparar precios y comprar en comercios trujillanos.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F3F6FB",
+  "theme_color": "#1751C5",
+  "lang": "es-PE",
+  "icons": [
+    {
+      "src": "assets/icon-iplaza.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

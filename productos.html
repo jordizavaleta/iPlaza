@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es-PE">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1751C5" />
+  <meta name="description" content="Explora y compara productos en Trujillo en iPlaza." />
+  <title>Productos en Trujillo — iPlaza</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon-iplaza.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body data-page="products">
+  <div id="siteHeaderMount"></div>
+
+  <main class="main-content">
+    <div class="container">
+      <div class="page-banner-header products-header-row">
+        <div>
+          <h1 id="productsPageTitle">Productos en Trujillo</h1>
+          <p id="productsCountSubtitle">Busca, compara precios y contacta directo al vendedor.</p>
+        </div>
+        <select id="sortSelect" class="sort-select" aria-label="Ordenar productos">
+          <option value="featured">Destacados</option>
+          <option value="price-asc">Menor precio</option>
+          <option value="price-desc">Mayor precio</option>
+          <option value="compare">Comparables en varias tiendas</option>
+        </select>
+      </div>
+
+      <!-- Filtros limpios para el comprador -->
+      <div class="buyer-filters-bar">
+        <div class="quick-filter-pills" id="quickFilterPills">
+          <button type="button" class="filter-pill is-active" data-quick-filter="all">Todos</button>
+          <button type="button" class="filter-pill" data-quick-filter="offers">Ofertas</button>
+          <button type="button" class="filter-pill" data-quick-filter="compare">Comparar precios</button>
+          <button type="button" class="filter-pill" data-quick-filter="under20">&lt; S/ 20</button>
+          <button type="button" class="filter-pill" data-quick-filter="under50">&lt; S/ 50</button>
+        </div>
+        <select id="categoryFilterSelect" class="sort-select" aria-label="Filtrar por categoría"></select>
+      </div>
+
+      <div class="active-filter-bar" id="activeFilterBar" hidden>
+        <span id="activeFilterText"></span>
+        <button type="button" class="btn-clear-filter" id="clearFilterBtn">Limpiar filtros ✕</button>
+      </div>
+
+      <div class="products-grid" id="productsPageGrid"></div>
+
+      <div class="empty-state demand-empty-card" id="productsEmptyState" hidden>
+        <div class="demand-badge-pill">⚡ Búsqueda asistida</div>
+        <h3>¿No encuentras lo que buscas?</h3>
+        <p>Dinos qué producto necesitas y avisaremos a nuestros vendedores locales para conseguírtelo.</p>
+        <div class="empty-actions-row">
+          <button type="button" class="btn-hero-yellow" id="openDemandFromEmptyBtn">Solicitar este producto →</button>
+          <button type="button" class="btn-outline-light" id="resetProductsBtn">Ver todos los productos</button>
+        </div>
+      </div>
+
+      <!-- Bloque llamativo de demanda al final del catálogo -->
+      <section class="demand-strip" id="demandStrip">
+        <div class="demand-strip-content">
+          <span class="demand-badge-pill">🔎 Te ayudamos a encontrarlo</span>
+          <h3>¿No encuentras lo que buscas?</h3>
+          <p>Cuéntanos qué producto necesitas y avisamos a vendedores locales para que te contacten con su mejor precio.</p>
+        </div>
+        <button type="button" class="btn-hero-yellow demand-cta-btn" id="openDemandStripBtn">
+          <span>Pedir producto →</span>
+        </button>
+      </section>
+    </div>
+  </main>
+
+  <div id="siteFooterMount"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

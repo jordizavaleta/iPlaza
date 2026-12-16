@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es-PE">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1751C5" />
+  <meta name="description" content="iPlaza — Encuentra lo que buscas en Trujillo." />
+  <title>iPlaza — Encuentra lo que buscas.</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon-iplaza.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Pacifico&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body data-page="home">
+  <div id="siteHeaderMount"></div>
+
+  <main class="main-content">
+    <div class="container">
+      <!-- Hero Minimalista -->
+      <div class="hero-banner">
+        <img
+          src="assets/images/hero-trujillo.jpg"
+          alt="Plaza de Armas y Catedral de Trujillo"
+          class="hero-bg-img"
+          onerror="this.style.display='none'"
+        />
+        <div class="hero-overlay"></div>
+        <div class="hero-content">
+          <div class="hero-logo-row">
+            <h1 class="hero-title-brand">iPlaza</h1>
+            <svg class="hero-sparkles" viewBox="0 0 42 42" fill="none" aria-hidden="true">
+              <path d="M8 14L19 6" stroke="#FACC15" stroke-width="4.5" stroke-linecap="round"/>
+              <path d="M12 23L29 20" stroke="#FACC15" stroke-width="4.5" stroke-linecap="round"/>
+              <path d="M11 32L24 35" stroke="#FACC15" stroke-width="4.5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <p class="hero-subtitle">
+            Encuentra lo que buscas en <span class="text-yellow">Trujillo</span>
+          </p>
+        </div>
+        <div class="hero-city-script" aria-hidden="true">Trujillo</div>
+      </div>
+
+      <!-- Categorías rápidas (llevan directo a Productos filtrados) -->
+      <section class="categories-strip" aria-label="Categorías">
+        <div class="categories-grid" id="categoriesGrid"></div>
+      </section>
+
+      <!-- Pilar 1: Productos Destacados (para el cliente que busca) -->
+      <section class="catalog-section">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title" id="homeProductsTitle">Productos destacados</h2>
+            <p class="section-subtitle">Compara precios locales y consulta en un clic</p>
+          </div>
+          <a href="productos.html" class="section-link">Ver todos →</a>
+        </div>
+        <div class="products-grid" id="homeFeaturedGrid"></div>
+      </section>
+
+      <!-- Pilar 2: Vendedores en Trujillo (proveedores locales) -->
+      <section class="catalog-section" style="margin-bottom:0">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Vendedores destacados</h2>
+            <p class="section-subtitle">Comercios y proveedores locales en Trujillo</p>
+          </div>
+          <a href="vendedores.html" class="section-link">Ver todos →</a>
+        </div>
+        <div class="stores-strip" id="homeStoresStrip"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="siteFooterMount"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
