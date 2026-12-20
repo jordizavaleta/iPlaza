@@ -122,6 +122,7 @@ window.IPLAZA_DATA = {
     {
       id: "mitienda",
       name: "MiTienda",
+      sellerType: "Tienda local",
       initials: "MT",
       color: "#1751C5",
       category: "supermercados",
@@ -138,6 +139,7 @@ window.IPLAZA_DATA = {
     {
       id: "bodega-don-pepe",
       name: "Bodega Don Pepe",
+      sellerType: "Tienda local",
       initials: "DP",
       color: "#0F766E",
       category: "supermercados",
@@ -154,6 +156,7 @@ window.IPLAZA_DATA = {
     {
       id: "tech-trujillo",
       name: "TechTrujillo Store",
+      sellerType: "Tienda local",
       initials: "TT",
       color: "#2563EB",
       category: "tecnologia",
@@ -170,6 +173,7 @@ window.IPLAZA_DATA = {
     {
       id: "sabor-norteno",
       name: "Sabor Norteño",
+      sellerType: "Tienda local",
       initials: "SN",
       color: "#D97706",
       category: "restaurantes",
@@ -186,6 +190,7 @@ window.IPLAZA_DATA = {
     {
       id: "calzado-porvenir",
       name: "Paso Firme Trujillo",
+      sellerType: "Emprendedor",
       initials: "PF",
       color: "#1E40AF",
       category: "moda",
@@ -202,6 +207,7 @@ window.IPLAZA_DATA = {
     {
       id: "hogar-primavera",
       name: "Hogar Primavera",
+      sellerType: "Tienda local",
       initials: "HP",
       color: "#7C3AED",
       category: "hogar",
@@ -218,6 +224,7 @@ window.IPLAZA_DATA = {
     {
       id: "sport-larco",
       name: "SportLarco",
+      sellerType: "Emprendedor",
       initials: "SL",
       color: "#0284C7",
       category: "deportes",
@@ -234,6 +241,7 @@ window.IPLAZA_DATA = {
     {
       id: "aura-belleza",
       name: "Aura Dermocosmética",
+      sellerType: "Emprendedor",
       initials: "AD",
       color: "#DB2777",
       category: "belleza",

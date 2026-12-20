@@ -7,6 +7,8 @@
   "use strict";
 
   const STORAGE_KEY = "iplaza_trujillo_site_v5";
+  const ADMIN_WHATSAPP = "51926292514"; // WhatsApp de administración y reportes iPlaza
+  const ADMIN_EMAIL = "contacto@iplaza.pe";
   const BASE = window.IPLAZA_DATA;
   const PAGE = document.body.dataset.page || "home";
 
@@ -18,7 +20,7 @@
     quickFilter: "all",
     sortBy: "featured",
     searchQuery: "",
-    storesDistrictFilter: "all",
+    storesTypeFilter: "all",
     stores: [],
     products: [],
     myStoreId: null,
@@ -312,10 +314,10 @@
               <div class="my-listing-row" style="margin-bottom:12px">
                 <div>
                   <strong style="display:block;font-size:0.86rem">Soporte local Trujillo</strong>
-                  <small style="color:var(--text-muted)">contacto@iplaza.pe · Lun a Sáb</small>
+                  <small style="color:var(--text-muted)">${escapeHtml(ADMIN_EMAIL)} · Lun a Sáb</small>
                 </div>
               </div>
-              <a class="btn-whatsapp btn-full" href="https://wa.me/51944000000?text=${encodeURIComponent("Hola equipo iPlaza Trujillo, necesito soporte con la plataforma.")}" target="_blank" rel="noopener">
+              <a class="btn-whatsapp btn-full" href="https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent("Hola equipo iPlaza Trujillo, necesito soporte con la plataforma.")}" target="_blank" rel="noopener">
                 💬 Escribir a soporte iPlaza
               </a>
             </div>
@@ -487,6 +489,12 @@
       .join("");
   }
 
+  function renderSellerTypeBadge(store) {
+    const type = store?.sellerType || "Tienda local";
+    const cls = type === "Emprendedor" ? "is-emprendedor" : "is-tienda";
+    return `<span class="seller-type-badge ${cls}">${escapeHtml(type)}</span>`;
+  }
+
   function renderHomePage() {
     const featuredGrid = $("#homeFeaturedGrid");
     const storesStrip = $("#homeStoresStrip");
@@ -504,7 +512,7 @@
           <span class="store-avatar" style="background:${escapeHtml(store.color)}">${escapeHtml(store.initials)}</span>
           <span style="min-width:0">
             <span class="store-mini-name">${escapeHtml(store.name)} ${store.verified ? `<span style="color:#1D5FE0">✓</span>` : ""}</span>
-            <span class="store-mini-meta"><span class="star-gold">★</span> ${store.rating.toFixed(1)} · ${store.reviews} opiniones</span>
+            <span class="store-mini-meta">${escapeHtml(store.sellerType || "Tienda local")} · <span class="star-gold">★</span> ${store.rating.toFixed(1)}</span>
           </span>
         </a>
       `
@@ -709,7 +717,7 @@
           <h3 style="color:#14532D">¡Solicitud registrada!</h3>
           <p style="color:#166534">Avisaremos a nuestros vendedores que buscas <strong>"${escapeHtml(query)}"</strong>.</p>
           <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
-            <a class="btn-whatsapp btn-full" href="https://wa.me/51944000000?text=${encodeURIComponent(waMsg)}" target="_blank" rel="noopener">
+            <a class="btn-whatsapp btn-full" href="https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(waMsg)}" target="_blank" rel="noopener">
               💬 También enviar por WhatsApp
             </a>
             <button type="button" class="btn-secondary btn-full" data-close-modal>Seguir explorando</button>
@@ -745,17 +753,15 @@
             <div>
               <h3 style="margin:0;font-size:0.98rem">
                 <a href="${storeUrl}">${escapeHtml(store.name)}</a> ${store.verified ? `<span style="color:#1D5FE0">✓</span>` : ""}
-                ${isMine ? `<span style="font-size:0.7rem;background:var(--blue-100);color:var(--blue-800);padding:2px 7px;border-radius:99px;margin-left:4px">Tu perfil</span>` : ""}
               </h3>
-              <div style="font-size:0.78rem;color:var(--text-muted)">
-                <span class="star-gold">★</span> ${store.rating.toFixed(1)} · ${count} publicaciones
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;font-size:0.78rem;color:var(--text-muted)">
+                ${renderSellerTypeBadge(store)}
+                ${isMine ? `<span style="font-size:0.69rem;background:#E0F2FE;color:#075985;padding:2px 7px;border-radius:99px;font-weight:700">Tu perfil</span>` : ""}
+                <span><span class="star-gold">★</span> ${store.rating.toFixed(1)} · ${count} prod.</span>
               </div>
             </div>
           </div>
           <p style="margin:0;font-size:0.83rem;color:var(--text-secondary)">${escapeHtml(store.description)}</p>
-          <div class="store-card-meta">
-            <span>🕒 ${escapeHtml(store.schedule)}</span>
-          </div>
           <div style="display:flex;gap:8px;margin-top:auto">
             <a href="${storeUrl}" class="btn-secondary" style="flex:1">Ver catálogo</a>
             ${
@@ -780,17 +786,33 @@
 
     document.title = `${store.name} — iPlaza Trujillo`;
     const isMine = store.id === state.myStoreId;
-    const storeProducts = state.products.filter(
-      (p) =>
-        p.storeId === store.id ||
-        (Array.isArray(p.comparisons) && p.comparisons.some((c) => c.storeId === store.id))
-    );
-    const waUrl = buildWhatsAppUrl(store, `Hola ${store.name}, vi tu perfil en iPlaza Trujillo y quiero hacer una consulta.`);
+    const storeProducts = state.products.filter((p) => p.storeId === store.id);
+    const waUrl = buildWhatsAppUrl(store, `Hola ${store.name}, vi tu perfil en iPlaza y quiero hacer una consulta.`);
+
+    const productsSectionHtml =
+      storeProducts.length > 0
+        ? `<div class="products-grid">${storeProducts.map(renderProductCardHTML).join("")}</div>`
+        : `<div class="empty-state">
+             <div class="empty-icon">📦</div>
+             <h3>${isMine ? "Aún no tienes publicaciones" : "Sin publicaciones todavía"}</h3>
+             <p>${
+               isMine
+                 ? "Publica tu primer producto para que los clientes te encuentren."
+                 : "Este vendedor todavía no ha publicado productos."
+             }</p>
+             ${isMine ? `<a href="publicar.html" class="btn-primary">+ Publicar producto</a>` : ""}
+           </div>`;
 
     $("#storeDetailContainer").innerHTML = `
       <div class="page-topbar">
-        <a href="vendedores.html" class="btn-secondary">← Vendedores</a>
-        <button type="button" class="btn-secondary" id="shareStoreBtn">🔗 Compartir tienda</button>
+        <a href="vendedores.html" class="btn-back-prominent">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Volver a Vendedores</span>
+        </a>
+        <button type="button" class="btn-share-prominent" id="shareStoreBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" stroke-linecap="round"/></svg>
+          <span>Compartir perfil</span>
+        </button>
       </div>
 
       <div class="store-detail-hero">
@@ -799,8 +821,11 @@
             ${escapeHtml(store.initials)}
           </span>
           <div>
-            <h1>${escapeHtml(store.name)} ${store.verified ? "✓" : ""}</h1>
-            <p>📍 ${escapeHtml(store.address)} · 🕒 ${escapeHtml(store.schedule)}</p>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+              <h1 style="margin:0">${escapeHtml(store.name)} ${store.verified ? "✓" : ""}</h1>
+              ${renderSellerTypeBadge(store)}
+            </div>
+            <p>${escapeHtml(store.address || "Entregas coordinadas")} · 🕒 ${escapeHtml(store.schedule)}</p>
             <p style="margin-top:3px"><span class="star-gold">★</span> ${store.rating.toFixed(1)} (${store.reviews} opiniones)</p>
           </div>
         </div>
@@ -814,9 +839,7 @@
       <div class="section-header">
         <h2 class="section-title">Publicaciones (${storeProducts.length})</h2>
       </div>
-      <div class="products-grid">
-        ${storeProducts.map(renderProductCardHTML).join("")}
-      </div>
+      ${productsSectionHtml}
     `;
 
     $("#shareStoreBtn").addEventListener("click", () => {
@@ -912,8 +935,14 @@
 
     container.innerHTML = `
       <div class="page-topbar">
-        <a href="productos.html" class="btn-secondary">← Productos</a>
-        <button type="button" class="btn-secondary" id="shareProductBtn">🔗 Compartir enlace</button>
+        <a href="productos.html" class="btn-back-prominent">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Volver a Productos</span>
+        </a>
+        <button type="button" class="btn-share-prominent" id="shareProductBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" stroke-linecap="round"/></svg>
+          <span>Compartir enlace</span>
+        </button>
       </div>
 
       <div class="product-page-card">
@@ -934,7 +963,7 @@
                 <span class="store-avatar" style="background:${escapeHtml(mainStore.color)};width:38px;height:38px;font-size:0.76rem">${escapeHtml(mainStore.initials)}</span>
                 <div style="min-width:0">
                   <strong style="display:block;font-size:0.88rem">${escapeHtml(mainStore.name)} ${mainStore.verified ? `<span style="color:#1D5FE0">✓</span>` : ""}</strong>
-                  <small style="color:var(--text-muted)">📍 ${escapeHtml(mainStore.district)} · ★ ${mainStore.rating.toFixed(1)}</small>
+                  <small style="color:var(--text-muted)">${escapeHtml(mainStore.sellerType || "Tienda local")} · ★ ${mainStore.rating.toFixed(1)}</small>
                 </div>
               </div>
               <a href="tienda.html?id=${encodeURIComponent(mainStore.id)}" class="btn-secondary" style="padding:6px 11px;font-size:0.78rem">Ver perfil</a>
@@ -1096,6 +1125,11 @@
         $("#sellerWhatsappInput").value = myStore.whatsapp.replace(/^51/, "");
         $("#sellerAddressInput").value = myStore.address;
         $("#sellerDescInput").value = myStore.description;
+        const savedType = myStore.sellerType || "Emprendedor";
+        $$("#sellerTypeGrid input[name='sellerType']").forEach((r) => {
+          r.checked = r.value === savedType;
+          r.closest(".seller-type-option").classList.toggle("is-selected", r.checked);
+        });
       }
 
       $("#sellerProfileStep").hidden = false;
@@ -1107,7 +1141,7 @@
           <span class="store-avatar" style="background:${escapeHtml(myStore.color)};width:36px;height:36px;font-size:0.74rem">${escapeHtml(myStore.initials)}</span>
           <div>
             <strong>Publicando como: ${escapeHtml(myStore.name)}</strong>
-            <small>WhatsApp +${escapeHtml(myStore.whatsapp)}</small>
+            <small>${escapeHtml(myStore.sellerType || "Emprendedor")} · WhatsApp +${escapeHtml(myStore.whatsapp)}</small>
           </div>
         </div>
         <button type="button" class="btn-link-inline" id="editProfileInlineBtn">Editar perfil</button>
@@ -1196,16 +1230,28 @@
       resetProductImageUpload();
     });
 
+    $("#sellerTypeGrid")?.addEventListener("change", (e) => {
+      if (e.target.name === "sellerType") {
+        $$("#sellerTypeGrid .seller-type-option").forEach((lbl) => {
+          lbl.classList.toggle("is-selected", lbl.querySelector("input").checked);
+        });
+      }
+    });
+
     $("#registerStoreForm").addEventListener("submit", (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const name = String(fd.get("name") || "").trim();
+      const sellerType = String(fd.get("sellerType") || "Emprendedor");
       const category = String(fd.get("category") || "supermercados");
       const rawWa = String(fd.get("whatsapp") || "").replace(/\D/g, "");
       const whatsapp = rawWa.startsWith("51") ? rawWa : `51${rawWa}`;
-      const address = String(fd.get("address") || "").trim() || "Trujillo";
+      const address = String(fd.get("address") || "").trim() || "Entregas coordinadas";
       const description =
-        String(fd.get("description") || "").trim() || "Vendedor local en iPlaza.";
+        String(fd.get("description") || "").trim() ||
+        (sellerType === "Emprendedor"
+          ? "Emprendimiento local con atención directa por WhatsApp."
+          : "Tienda local con atención directa por WhatsApp.");
 
       const initials = name
         .split(/\s+/)
@@ -1216,6 +1262,7 @@
       const existing = getMyStore();
       if (existing) {
         existing.name = name;
+        existing.sellerType = sellerType;
         existing.initials = initials || "IP";
         existing.category = category;
         existing.whatsapp = whatsapp;
@@ -1232,6 +1279,7 @@
       const newStore = {
         id: "my-store-" + Date.now(),
         name,
+        sellerType,
         initials: initials || "IP",
         color: palette[state.stores.length % palette.length],
         category,
@@ -1240,8 +1288,8 @@
         rating: 5.0,
         reviews: 1,
         whatsapp,
-        schedule: "8:00 am – 8:00 pm",
-        verified: true,
+        schedule: "Previa coordinación",
+        verified: false,
         featured: true,
         description
       };

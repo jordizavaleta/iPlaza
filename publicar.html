@@ -23,12 +23,28 @@
         <!-- Paso 1: Perfil propio de vendedor -->
         <div id="sellerProfileStep" hidden>
           <p class="modal-helper" id="sellerProfileHelper">
-            Crea tu perfil de vendedor una sola vez para publicar únicamente en tu propio espacio.
+            No necesitas RUC ni local físico. Crea tu perfil una sola vez con tu nombre o marca y tu WhatsApp.
           </p>
           <form id="registerStoreForm" class="stack-form">
+            <div class="seller-type-field">
+              <span class="upload-field-label">¿Cómo vendes? *</span>
+              <div class="seller-type-grid" id="sellerTypeGrid">
+                <label class="seller-type-option is-selected">
+                  <input type="radio" name="sellerType" value="Emprendedor" checked />
+                  <strong>Emprendedor</strong>
+                  <small>Vendo desde casa o por pedido</small>
+                </label>
+                <label class="seller-type-option">
+                  <input type="radio" name="sellerType" value="Tienda local" />
+                  <strong>Tienda local</strong>
+                  <small>Tengo negocio o local físico</small>
+                </label>
+              </div>
+            </div>
+
             <div class="form-row">
-              <label>Nombre de tu negocio o vendedor *
-                <input type="text" name="name" id="sellerNameInput" required placeholder="Ej. Minimarket Santa María" />
+              <label>Tu nombre o marca *
+                <input type="text" name="name" id="sellerNameInput" required placeholder="Ej. Postres Camila o MiTienda" />
               </label>
               <label>Categoría *
                 <select name="category" id="merchantCategorySelect" required></select>
@@ -38,8 +54,8 @@
               <label>Tu WhatsApp (Perú) *
                 <input type="tel" name="whatsapp" id="sellerWhatsappInput" required placeholder="944 123 456" pattern="[0-9\s+]{9,15}" />
               </label>
-              <label>Dirección o referencia (opcional)
-                <input type="text" name="address" id="sellerAddressInput" placeholder="Ej. Av. Larco 850" />
+              <label>Referencia o dirección (opcional)
+                <input type="text" name="address" id="sellerAddressInput" placeholder="Ej. Entregas coordinadas o Av. Larco 850" />
               </label>
             </div>
             <label>Descripción breve (opcional)
