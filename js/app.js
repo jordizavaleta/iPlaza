@@ -1,32 +1,46 @@
 /* ==========================================================================
    iPlaza — Encuentra lo que buscas.
-   Sitio Web Multipágina Minimalista · Perfil propio · Enlaces compartibles
+   Sitio Web Multipágina Minimalista · Conectado a Supabase (Auth, DB y Storage)
    ========================================================================== */
 
 (function () {
   "use strict";
 
-  const STORAGE_KEY = "iplaza_trujillo_site_v5";
+  const STORAGE_KEY = "iplaza_trujillo_prefs_v6";
   const ADMIN_WHATSAPP = "51926292514"; // WhatsApp de administración y reportes iPlaza
   const ADMIN_EMAIL = "contacto@iplaza.pe";
+  const STORAGE_BUCKET = "product-images";
   const BASE = window.IPLAZA_DATA;
   const PAGE = document.body.dataset.page || "home";
+  const DB = window.db || null;
 
   const WA_ICON_SVG = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 00-8.66 15l-1.2 4.38 4.5-1.18A10 10 0 1012 2zm5.16 14.12c-.22.62-1.28 1.18-1.78 1.24-.46.06-1.05.08-1.7-.12-.39-.12-.9-.29-1.55-.57-2.73-1.18-4.51-3.95-4.65-4.13-.14-.18-1.11-1.48-1.11-2.82s.7-2 .95-2.27c.25-.27.55-.34.73-.34h.52c.17 0 .4-.06.62.47.22.54.76 1.86.83 2 .07.14.11.3.02.48-.09.18-.14.3-.27.46-.14.16-.29.35-.41.47-.14.14-.28.29-.12.56.16.27.71 1.17 1.52 1.9 1.05.93 1.93 1.22 2.2 1.36.27.14.43.11.59-.07.16-.18.68-.79.86-1.06.18-.27.36-.23.61-.14.25.09 1.59.75 1.86.89.27.14.45.2.52.32.07.11.07.66-.15 1.28z"/></svg>`;
+  const AVATAR_PALETTE = ["#1751C5", "#0F766E", "#7C3AED", "#D97706", "#0284C7", "#BE123C", "#2563EB", "#DB2777"];
+  const CAT_EMOJI = {
+    supermercados: "🛒",
+    moda: "👕",
+    tecnologia: "📱",
+    hogar: "🏠",
+    belleza: "🧴",
+    deportes: "⚽",
+    juguetes: "🎁",
+    restaurantes: "🍽️",
+    mas: "✨"
+  };
 
   const state = {
-    selectedDistrictId: "all",
     selectedCategory: "all",
     quickFilter: "all",
     sortBy: "featured",
     searchQuery: "",
-    storesTypeFilter: "all",
-    stores: [],
-    products: [],
+    stores: [...BASE.stores],
+    products: [...BASE.products],
+    authUser: null,
     myStoreId: null,
     recentChats: [],
-    demandRequests: [],
-    pendingProductImage: ""
+    pendingProductImage: "",
+    pendingProductBlob: null,
+    supabaseReady: false
   };
 
   const $ = (sel, ctx = document) => ctx.querySelector(sel);
@@ -49,66 +63,64 @@
     return new URLSearchParams(window.location.search).get(name);
   }
 
-  function getDistrictById(id) {
-    if (id === "all") return { id: "all", name: "Todo Trujillo", shortName: "Trujillo" };
-    return BASE.districts.find((d) => d.id === id) || { id: "all", name: "Todo Trujillo", shortName: "Trujillo" };
+  function getInitials(name) {
+    return (
+      String(name || "IP")
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => (w[0] ? w[0].toUpperCase() : ""))
+        .join("") || "IP"
+    );
+  }
+
+  function pickColor(seed) {
+    let hash = 0;
+    const str = String(seed || "iplaza");
+    for (let i = 0; i < str.length; i++) {
+      hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+    }
+    return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
   }
 
   function getStoreById(id) {
-    return state.stores.find((s) => s.id === id) || null;
+    return state.stores.find((s) => String(s.id) === String(id)) || null;
   }
 
   function getMyStore() {
-    return state.myStoreId ? state.stores.find((s) => s.id === state.myStoreId) || null : null;
+    if (!state.myStoreId) return null;
+    return state.stores.find((s) => String(s.id) === String(state.myStoreId)) || null;
   }
 
   function getProductById(id) {
-    return state.products.find((p) => p.id === id) || null;
+    return state.products.find((p) => String(p.id) === String(id)) || null;
   }
 
   function getCategoryById(id) {
     return BASE.categories.find((c) => c.id === id) || null;
   }
 
-  function loadState() {
+  function loadLocalPrefs() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        state.selectedDistrictId = saved.selectedDistrictId || "all";
-        state.myStoreId = saved.myStoreId || null;
-        state.recentChats = Array.isArray(saved.recentChats) ? saved.recentChats : [];
-        state.demandRequests = Array.isArray(saved.demandRequests) ? saved.demandRequests : [];
-        const customStores = Array.isArray(saved.customStores) ? saved.customStores : [];
-        const customProducts = Array.isArray(saved.customProducts) ? saved.customProducts : [];
-        state.stores = [...customStores, ...BASE.stores];
-        state.products = [...customProducts, ...BASE.products];
-        return;
-      }
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      state.recentChats = Array.isArray(saved.recentChats) ? saved.recentChats : [];
     } catch (err) {
-      console.warn("Error cargando estado local:", err);
+      console.warn("No se pudieron cargar preferencias locales:", err);
     }
-    state.stores = [...BASE.stores];
-    state.products = [...BASE.products];
   }
 
-  function saveState() {
+  function saveLocalPrefs() {
     try {
-      const baseStoreIds = new Set(BASE.stores.map((s) => s.id));
-      const baseProdIds = new Set(BASE.products.map((p) => p.id));
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          selectedDistrictId: state.selectedDistrictId,
-          myStoreId: state.myStoreId,
-          recentChats: state.recentChats,
-          demandRequests: state.demandRequests,
-          customStores: state.stores.filter((s) => !baseStoreIds.has(s.id)),
-          customProducts: state.products.filter((p) => !baseProdIds.has(p.id))
+          recentChats: state.recentChats
         })
       );
     } catch (err) {
-      console.warn("Error guardando estado local:", err);
+      console.warn("No se pudieron guardar preferencias locales:", err);
     }
   }
 
@@ -123,7 +135,7 @@
       toast.style.opacity = "0";
       toast.style.transition = "opacity 0.25s ease";
       setTimeout(() => toast.remove(), 260);
-    }, 2600);
+    }, 3000);
   }
 
   async function copyShareLink(url, label = "Enlace copiado") {
@@ -136,6 +148,137 @@
   }
 
   // =========================================================================
+  // MAPEO Y SINCRONIZACIÓN CON SUPABASE
+  // =========================================================================
+  function mapRemoteSeller(row) {
+    const name = row.name || "Vendedor local";
+    return {
+      id: String(row.id),
+      userId: row.user_id || null,
+      name,
+      sellerType: row.seller_type || "Emprendedor",
+      initials: getInitials(name),
+      color: pickColor(row.id || name),
+      category: row.category || "mas",
+      district: "Trujillo",
+      address: row.address || "Entregas coordinadas",
+      rating: Number(row.rating || 5.0),
+      reviews: Number(row.reviews || 1),
+      whatsapp: String(row.whatsapp || "").replace(/\D/g, ""),
+      schedule: row.schedule || "Previa coordinación",
+      verified: Boolean(row.verified),
+      featured: true,
+      description: row.description || "Vendedor local en iPlaza.",
+      isRemote: true
+    };
+  }
+
+  function mapRemoteProduct(row) {
+    const price = Number(row.price || 0);
+    const oldPrice = row.old_price ? Number(row.old_price) : null;
+    const category = row.category || "mas";
+    const storeId = String(row.seller_id || row.store_id || "");
+    return {
+      id: String(row.id),
+      name: row.name || "Producto",
+      unit: row.unit || "",
+      price,
+      oldPrice: oldPrice && oldPrice > price ? oldPrice : null,
+      isOffer: Boolean(oldPrice && oldPrice > price),
+      featured: true,
+      category,
+      storeId,
+      image: row.image_url || "",
+      emoji: CAT_EMOJI[category] || "🛍️",
+      description: row.description || "Publicación local en iPlaza.",
+      comparisons: [{ storeId, price, note: "Publicado en iPlaza" }],
+      isRemote: true
+    };
+  }
+
+  function enrichPriceComparisons(products) {
+    const byName = new Map();
+    products.forEach((p) => {
+      const norm = String(p.name || "").trim().toLowerCase();
+      if (!norm) return;
+      if (!byName.has(norm)) byName.set(norm, []);
+      byName.get(norm).push(p);
+    });
+
+    products.forEach((p) => {
+      const norm = String(p.name || "").trim().toLowerCase();
+      const matches = byName.get(norm) || [];
+      if (matches.length > 1) {
+        const seen = new Set();
+        const combined = [];
+        matches.forEach((m) => {
+          if (!seen.has(m.storeId)) {
+            seen.add(m.storeId);
+            combined.push({ storeId: m.storeId, price: m.price, note: "Disponible hoy" });
+          }
+        });
+        if (combined.length > 1) {
+          p.comparisons = combined;
+        }
+      }
+    });
+  }
+
+  async function syncFromSupabase() {
+    if (!DB) {
+      state.stores = [...BASE.stores];
+      state.products = [...BASE.products];
+      return;
+    }
+
+    try {
+      // 1) Sesión actual del usuario
+      const { data: authData } = await DB.auth.getUser();
+      state.authUser = authData?.user || null;
+
+      // 2) Leer vendedores y productos en paralelo
+      const [sellersRes, productsRes] = await Promise.all([
+        DB.from("sellers").select("*").order("created_at", { ascending: false }),
+        DB.from("products").select("*").order("created_at", { ascending: false })
+      ]);
+
+      let remoteSellers = [];
+      let remoteProducts = [];
+
+      if (sellersRes.error) {
+        console.warn("Supabase sellers:", sellersRes.error.message);
+      } else if (Array.isArray(sellersRes.data)) {
+        remoteSellers = sellersRes.data.map(mapRemoteSeller);
+        state.supabaseReady = true;
+      }
+
+      if (productsRes.error) {
+        console.warn("Supabase products:", productsRes.error.message);
+      } else if (Array.isArray(productsRes.data)) {
+        remoteProducts = productsRes.data.map(mapRemoteProduct);
+        state.supabaseReady = true;
+      }
+
+      // Combinar registros reales de Supabase primero + catálogo base de muestra
+      state.stores = [...remoteSellers, ...BASE.stores];
+      state.products = [...remoteProducts, ...BASE.products];
+      enrichPriceComparisons(state.products);
+
+      // Identificar el perfil propio del usuario autenticado
+      if (state.authUser) {
+        const mine = remoteSellers.find((s) => s.userId === state.authUser.id);
+        state.myStoreId = mine ? mine.id : null;
+      } else {
+        state.myStoreId = null;
+      }
+    } catch (err) {
+      console.warn("Error conectando con Supabase, usando catálogo base:", err);
+      state.stores = [...BASE.stores];
+      state.products = [...BASE.products];
+    }
+  }
+
+  // =========================================================================
   // WHATSAPP
   // =========================================================================
   function buildWhatsAppUrl(store, text) {
@@ -143,7 +286,7 @@
   }
 
   function buildDefaultProductMessage(prod, store, price) {
-    return `Hola ${store.name}, vi "${prod.name}" (${formatPEN(price)}) en iPlaza Trujillo. ¿Sigue disponible?`;
+    return `Hola ${store.name}, vi "${prod.name}" (${formatPEN(price)}) en iPlaza. ¿Sigue disponible?`;
   }
 
   function logRecentChat(store, prod, price) {
@@ -154,7 +297,7 @@
       price: price ?? null
     });
     state.recentChats = state.recentChats.slice(0, 10);
-    saveState();
+    saveLocalPrefs();
   }
 
   // =========================================================================
@@ -163,7 +306,6 @@
   function mountSharedChrome() {
     const headerMount = $("#siteHeaderMount");
     const footerMount = $("#siteFooterMount");
-    const dist = getDistrictById(state.selectedDistrictId);
 
     if (headerMount) {
       headerMount.outerHTML = `
@@ -353,6 +495,13 @@
       avatar.style.color = "#FFFFFF";
       avatar.style.borderColor = myStore.color;
       if (btn) btn.title = `${myStore.name} · Mi cuenta`;
+    } else if (state.authUser) {
+      const initials = getInitials(state.authUser.email || "U");
+      avatar.textContent = initials;
+      avatar.style.background = "#1751C5";
+      avatar.style.color = "#FFFFFF";
+      avatar.style.borderColor = "#1751C5";
+      if (btn) btn.title = `${state.authUser.email} · Mi cuenta`;
     } else {
       avatar.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 12a4.5 4.5 0 100-9 4.5 4.5 0 000 9zm0 2.25c-4.14 0-7.5 2.35-7.5 5.25V21h15v-1.5c0-2.9-3.36-5.25-7.5-5.25z"/></svg>`;
       avatar.style.background = "";
@@ -379,11 +528,120 @@
   }
 
   // =========================================================================
-  // TARJETA DE PRODUCTO MINIMALISTA (SIN GUARDADOS, ENLACE REAL A producto.html)
+  // COMPONENTES REUTILIZABLES (AUTH FORM Y TARJETAS)
   // =========================================================================
+  function renderAuthWidget(containerEl, onSuccess) {
+    let mode = "login"; // login | signup
+
+    function draw() {
+      containerEl.innerHTML = `
+        <div class="quick-filter-pills" style="margin-bottom:14px">
+          <button type="button" class="filter-pill ${mode === "login" ? "is-active" : ""}" data-auth-mode="login">Iniciar sesión</button>
+          <button type="button" class="filter-pill ${mode === "signup" ? "is-active" : ""}" data-auth-mode="signup">Crear cuenta</button>
+        </div>
+        <p class="modal-helper">
+          ${
+            mode === "login"
+              ? "Ingresa con tu correo y contraseña para administrar tus publicaciones."
+              : "Crea tu cuenta gratuita en iPlaza para publicar tus productos de forma segura."
+          }
+        </p>
+        <form class="stack-form" id="supabaseAuthForm">
+          <label>Correo electrónico *
+            <input type="email" name="email" required placeholder="tu@correo.com" autocomplete="email" />
+          </label>
+          <label>Contraseña * (mínimo 6 caracteres)
+            <input type="password" name="password" required minlength="6" placeholder="••••••••" autocomplete="${mode === "login" ? "current-password" : "new-password"}" />
+          </label>
+          <div id="authFormError" style="color:#B91C1C;font-size:0.82rem;font-weight:700" hidden></div>
+          <button type="submit" class="btn-primary btn-full" id="authSubmitBtn">
+            ${mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar"}
+          </button>
+        </form>
+      `;
+
+      $$("[data-auth-mode]", containerEl).forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mode = btn.dataset.authMode;
+          draw();
+        });
+      });
+
+      const form = $("#supabaseAuthForm", containerEl);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!DB) {
+          showToast("Supabase no está configurado en esta página");
+          return;
+        }
+        const fd = new FormData(form);
+        const email = String(fd.get("email") || "").trim();
+        const password = String(fd.get("password") || "");
+        const errBox = $("#authFormError", containerEl);
+        const submitBtn = $("#authSubmitBtn", containerEl);
+
+        errBox.hidden = true;
+        submitBtn.disabled = true;
+        submitBtn.textContent = mode === "login" ? "Ingresando..." : "Creando cuenta...";
+
+        try {
+          const res =
+            mode === "login"
+              ? await DB.auth.signInWithPassword({ email, password })
+              : await DB.auth.signUp({ email, password });
+
+          if (res.error) {
+            errBox.textContent = translateAuthError(res.error.message);
+            errBox.hidden = false;
+            submitBtn.disabled = false;
+            submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar";
+            return;
+          }
+
+          if (mode === "signup" && !res.data.session) {
+            errBox.style.color = "#166534";
+            errBox.textContent =
+              "Cuenta creada. Revisa tu correo para confirmar tu cuenta y luego inicia sesión.";
+            errBox.hidden = false;
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Crear cuenta y continuar";
+            return;
+          }
+
+          await syncFromSupabase();
+          updateAccountHeader();
+          showToast(mode === "login" ? "Sesión iniciada" : "¡Cuenta creada!", "success");
+          if (typeof onSuccess === "function") onSuccess();
+        } catch (err) {
+          errBox.textContent = "Ocurrió un error al conectar con Supabase. Intenta nuevamente.";
+          errBox.hidden = false;
+          submitBtn.disabled = false;
+          submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar";
+        }
+      });
+    }
+
+    draw();
+  }
+
+  function translateAuthError(msg) {
+    const m = String(msg || "").toLowerCase();
+    if (m.includes("invalid login")) return "Correo o contraseña incorrectos.";
+    if (m.includes("already registered")) return "Este correo ya está registrado. Prueba iniciar sesión.";
+    if (m.includes("email not confirmed")) return "Tu correo aún no ha sido confirmado. Revisa tu bandeja de entrada.";
+    if (m.includes("password")) return "La contraseña debe tener al menos 6 caracteres.";
+    return msg || "No se pudo completar la autenticación.";
+  }
+
+  function renderSellerTypeBadge(store) {
+    const type = store?.sellerType || "Tienda local";
+    const cls = type === "Emprendedor" ? "is-emprendedor" : "is-tienda";
+    return `<span class="seller-type-badge ${cls}">${escapeHtml(type)}</span>`;
+  }
+
   function renderProductCardHTML(prod) {
     const store = getStoreById(prod.storeId) || state.stores[0];
-    const isMine = Boolean(state.myStoreId && prod.storeId === state.myStoreId);
+    const isMine = Boolean(state.myStoreId && String(prod.storeId) === String(state.myStoreId));
     const compareCount = Array.isArray(prod.comparisons) ? prod.comparisons.length : 1;
     const discountPct =
       prod.oldPrice && prod.oldPrice > prod.price
@@ -449,15 +707,25 @@
     `;
   }
 
-  function deleteOwnProduct(productId) {
+  async function deleteOwnProduct(productId) {
     const prod = getProductById(productId);
-    if (!prod || prod.storeId !== state.myStoreId) {
+    if (!prod || String(prod.storeId) !== String(state.myStoreId)) {
       showToast("Solo puedes eliminar tus propias publicaciones");
       return;
     }
-    state.products = state.products.filter((p) => p.id !== productId);
-    saveState();
+
+    if (DB && prod.isRemote) {
+      const { error } = await DB.from("products").delete().eq("id", prod.id);
+      if (error) {
+        console.warn("Error eliminando producto:", error);
+        showToast("No se pudo eliminar el producto: " + error.message);
+        return;
+      }
+    }
+
+    state.products = state.products.filter((p) => String(p.id) !== String(productId));
     showToast(`"${prod.name}" eliminado`);
+
     if (PAGE === "home") renderHomePage();
     else if (PAGE === "products") renderProductsCatalog();
     else if (PAGE === "store") renderStorePage();
@@ -467,7 +735,7 @@
   }
 
   // =========================================================================
-  // PÁGINA 1: INICIO (index.html — Portada limpia: Productos + Vendedores)
+  // PÁGINA 1: INICIO (index.html)
   // =========================================================================
   function initHomePage() {
     renderCategoriesLinks();
@@ -487,12 +755,6 @@
     `
       )
       .join("");
-  }
-
-  function renderSellerTypeBadge(store) {
-    const type = store?.sellerType || "Tienda local";
-    const cls = type === "Emprendedor" ? "is-emprendedor" : "is-tienda";
-    return `<span class="seller-type-badge ${cls}">${escapeHtml(type)}</span>`;
   }
 
   function renderHomePage() {
@@ -522,7 +784,7 @@
   }
 
   // =========================================================================
-  // PÁGINA 1B: PRODUCTOS (productos.html — Espacio del comprador)
+  // PÁGINA 1B: PRODUCTOS (productos.html)
   // =========================================================================
   function initProductsPage() {
     const qParam = getParam("q");
@@ -563,7 +825,6 @@
 
     const resetFilters = () => {
       state.selectedCategory = "all";
-      state.selectedDistrictId = "all";
       state.searchQuery = "";
       state.quickFilter = "all";
       catSelect.value = "all";
@@ -571,9 +832,7 @@
       const input = $("#searchInput");
       if (input) input.value = "";
       if ($("#searchClear")) $("#searchClear").hidden = true;
-      if ($("#currentDistrictLabel")) $("#currentDistrictLabel").textContent = "Trujillo";
       $$("[data-quick-filter]").forEach((p) => p.classList.toggle("is-active", p.dataset.quickFilter === "all"));
-      saveState();
       renderProductsCatalog();
       if (window.location.search) {
         window.history.replaceState({}, "", "productos.html");
@@ -683,23 +942,26 @@
         <label>Tu WhatsApp (opcional, para avisarte)
           <input type="tel" name="phone" placeholder="944 123 456" />
         </label>
-        <button type="submit" class="btn-primary btn-full">Enviar solicitud a iPlaza</button>
+        <button type="submit" class="btn-primary btn-full" id="demandSubmitBtn">Enviar solicitud a iPlaza</button>
       </form>
     `;
 
-    $("#demandRequestForm").addEventListener("submit", (e) => {
+    $("#demandRequestForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const query = String(fd.get("query") || "").trim();
       const phone = String(fd.get("phone") || "").trim();
+      const submitBtn = $("#demandSubmitBtn");
 
-      state.demandRequests.unshift({
-        query,
-        phone,
-        date: new Date().toLocaleString("es-PE", { dateStyle: "short", timeStyle: "short" })
-      });
-      state.demandRequests = state.demandRequests.slice(0, 20);
-      saveState();
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Enviando...";
+
+      if (DB) {
+        const { error } = await DB.from("demand_requests").insert({ query, phone: phone || null });
+        if (error) {
+          console.warn("Supabase demand_requests:", error.message);
+        }
+      }
 
       const waMsg = [
         `Hola equipo *iPlaza* 👋, estoy buscando este producto que aún no encuentro en la web:`,
@@ -740,8 +1002,8 @@
   function renderStoresList() {
     $("#storesDirectoryGrid").innerHTML = state.stores
       .map((store) => {
-        const count = state.products.filter((p) => p.storeId === store.id).length;
-        const isMine = store.id === state.myStoreId;
+        const count = state.products.filter((p) => String(p.storeId) === String(store.id)).length;
+        const isMine = Boolean(state.myStoreId && String(store.id) === String(state.myStoreId));
         const storeUrl = `tienda.html?id=${encodeURIComponent(store.id)}`;
         const waUrl = buildWhatsAppUrl(store, `Hola ${store.name}, vi tu perfil en iPlaza y quiero consultar sobre tus productos.`);
         return `
@@ -784,9 +1046,9 @@
     const store = getStoreById(id) || state.stores[0];
     if (!store) return;
 
-    document.title = `${store.name} — iPlaza Trujillo`;
-    const isMine = store.id === state.myStoreId;
-    const storeProducts = state.products.filter((p) => p.storeId === store.id);
+    document.title = `${store.name} — iPlaza`;
+    const isMine = Boolean(state.myStoreId && String(store.id) === String(state.myStoreId));
+    const storeProducts = state.products.filter((p) => String(p.storeId) === String(store.id));
     const waUrl = buildWhatsAppUrl(store, `Hola ${store.name}, vi tu perfil en iPlaza y quiero hacer una consulta.`);
 
     const productsSectionHtml =
@@ -843,7 +1105,7 @@
     `;
 
     $("#shareStoreBtn").addEventListener("click", () => {
-      copyShareLink(window.location.href, "Enlace de tienda copiado 🔗");
+      copyShareLink(window.location.href, "Enlace de perfil copiado 🔗");
     });
   }
 
@@ -861,14 +1123,14 @@
           <div class="empty-icon">🔍</div>
           <h3>Publicación no encontrada</h3>
           <p>Es posible que el vendedor haya eliminado este artículo.</p>
-          <a href="index.html" class="btn-primary">Volver a Trujillo</a>
+          <a href="productos.html" class="btn-primary">Ver productos</a>
         </div>
       `;
       return;
     }
 
     const mainStore = getStoreById(prod.storeId) || state.stores[0];
-    const isMine = Boolean(state.myStoreId && prod.storeId === state.myStoreId);
+    const isMine = Boolean(state.myStoreId && String(prod.storeId) === String(state.myStoreId));
     const comps =
       Array.isArray(prod.comparisons) && prod.comparisons.length > 0
         ? [...prod.comparisons].sort((a, b) => a.price - b.price)
@@ -884,15 +1146,15 @@
     const quickPrompts = [
       {
         label: "¿Sigue disponible?",
-        text: `Hola ${mainStore.name}, vi "${prod.name}" (${formatPEN(prod.price)}) en iPlaza Trujillo. ¿Sigue disponible?`
+        text: `Hola ${mainStore.name}, vi "${prod.name}" (${formatPEN(prod.price)}) en iPlaza. ¿Sigue disponible?`
       },
       {
         label: "¿Dónde entregas?",
-        text: `Hola ${mainStore.name}, me interesa "${prod.name}" (${formatPEN(prod.price)}) de iPlaza. ¿En qué zona de Trujillo entregas o puedo recoger?`
+        text: `Hola ${mainStore.name}, me interesa "${prod.name}" (${formatPEN(prod.price)}) de iPlaza. ¿Cómo coordinamos la entrega o recojo?`
       },
       {
         label: "¿Precio por mayor?",
-        text: `Hola ${mainStore.name}, vi "${prod.name}" en iPlaza Trujillo. ¿Manejas descuento por varias unidades?`
+        text: `Hola ${mainStore.name}, vi "${prod.name}" en iPlaza. ¿Manejas descuento por varias unidades?`
       },
       {
         label: "Más información",
@@ -955,8 +1217,8 @@
               ${prod.oldPrice ? `<span class="product-old-price" style="font-size:0.95rem">${formatPEN(prod.oldPrice)}</span>` : ""}
             </div>
             <h1 style="margin:0;font-size:1.35rem">${escapeHtml(prod.name)}</h1>
-            <p style="margin:4px 0 8px;color:var(--text-muted);font-size:0.86rem">${escapeHtml(prod.unit)} · ${escapeHtml(mainStore.district)}</p>
-            <p style="margin:0 0 10px;color:var(--text-secondary);font-size:0.88rem">${escapeHtml(prod.description || "Publicación local en Trujillo.")}</p>
+            <p style="margin:4px 0 8px;color:var(--text-muted);font-size:0.86rem">${escapeHtml(prod.unit)}</p>
+            <p style="margin:0 0 10px;color:var(--text-secondary);font-size:0.88rem">${escapeHtml(prod.description || "Publicación local en iPlaza.")}</p>
 
             <div class="seller-inline-bar">
               <div style="display:flex;align-items:center;gap:10px;min-width:0">
@@ -977,7 +1239,7 @@
           comps.length > 1
             ? `
           <div class="compare-section">
-            <h4>⚖️ Compara en ${comps.length} vendedores de Trujillo</h4>
+            <h4>⚖️ Compara en ${comps.length} vendedores</h4>
             <div class="compare-list">
               ${comps
                 .map((c) => {
@@ -992,7 +1254,7 @@
                         ${isBest ? `<span class="best-price-pill">Mejor precio</span>` : ""}
                       </div>
                       <div style="font-size:0.76rem;color:var(--text-muted)">
-                        📍 ${escapeHtml(s.district)} · ★ ${s.rating.toFixed(1)} · ${escapeHtml(c.note || "Disponible")}
+                        ${escapeHtml(s.sellerType || "Tienda local")} · ★ ${s.rating.toFixed(1)} · ${escapeHtml(c.note || "Disponible")}
                       </div>
                     </div>
                     <div style="display:flex;align-items:center;gap:10px">
@@ -1039,15 +1301,15 @@
   }
 
   // =========================================================================
-  // PÁGINA 5: PUBLICAR Y PERFIL PROPIO (publicar.html)
+  // PÁGINA 5: PUBLICAR Y PERFIL PROPIO (publicar.html + SUPABASE STORAGE)
   // =========================================================================
-  function compressImageFile(file, maxSize = 640, quality = 0.82) {
+  function compressImageToJpeg(file, maxSize = 800, quality = 0.84) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("Error leyendo imagen"));
       reader.onload = () => {
         const img = new Image();
-        img.onerror = () => resolve(String(reader.result || ""));
+        img.onerror = () => reject(new Error("Formato de imagen no soportado"));
         img.onload = () => {
           let { width, height } = img;
           if (width > maxSize || height > maxSize) {
@@ -1066,7 +1328,12 @@
           ctx.fillStyle = "#FFFFFF";
           ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL("image/jpeg", quality));
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          canvas.toBlob(
+            (blob) => resolve({ dataUrl, blob }),
+            "image/jpeg",
+            quality
+          );
         };
         img.src = String(reader.result || "");
       };
@@ -1076,6 +1343,7 @@
 
   function resetProductImageUpload() {
     state.pendingProductImage = "";
+    state.pendingProductBlob = null;
     const input = $("#productImageInput");
     if (input) input.value = "";
     if ($("#uploadPlaceholder")) $("#uploadPlaceholder").hidden = false;
@@ -1089,8 +1357,9 @@
       return;
     }
     try {
-      const dataUrl = await compressImageFile(file);
+      const { dataUrl, blob } = await compressImageToJpeg(file);
       state.pendingProductImage = dataUrl;
+      state.pendingProductBlob = blob;
       $("#uploadPreviewImg").src = dataUrl;
       $("#uploadFileName").textContent = file.name;
       $("#uploadPlaceholder").hidden = true;
@@ -1100,6 +1369,19 @@
     }
   }
 
+  function ensureAuthStepContainer() {
+    let el = $("#publishAuthStep");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "publishAuthStep";
+      const profileStep = $("#sellerProfileStep");
+      if (profileStep && profileStep.parentElement) {
+        profileStep.parentElement.insertBefore(el, profileStep);
+      }
+    }
+    return el;
+  }
+
   function renderPublishView(forceEdit = false) {
     const catOptions = BASE.categories
       .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
@@ -1107,16 +1389,30 @@
     $("#merchantCategorySelect").innerHTML = catOptions;
     $("#publishCategorySelect").innerHTML = catOptions;
 
+    const authStep = ensureAuthStepContainer();
     const myStore = getMyStore();
+
+    // Si hay Supabase configurado y el usuario aún no inicia sesión -> pedir cuenta primero
+    if (DB && !state.authUser) {
+      $("#publishPageTitle").textContent = "Inicia sesión para publicar";
+      authStep.hidden = false;
+      $("#sellerProfileStep").hidden = true;
+      $("#publishProductStep").hidden = true;
+      renderAuthWidget(authStep, () => renderPublishView(false));
+      renderPublishMyListings();
+      return;
+    }
+
+    authStep.hidden = true;
 
     if (!myStore || forceEdit) {
       const isEdit = Boolean(myStore && forceEdit);
       $("#publishPageTitle").textContent = isEdit
         ? "Editar mi perfil de vendedor"
-        : "Paso 1 de 2 · Crea tu perfil de vendedor";
+        : "Crea tu perfil de vendedor";
       $("#sellerProfileHelper").textContent = isEdit
         ? "Actualiza los datos de tu perfil de vendedor."
-        : "Crea tu perfil una sola vez para publicar únicamente en tu propio espacio.";
+        : "No necesitas RUC ni local físico. Crea tu perfil una sola vez con tu nombre o marca y tu WhatsApp.";
       $("#saveSellerBtn").textContent = isEdit ? "Guardar cambios" : "Crear mi perfil y continuar";
 
       if (myStore) {
@@ -1166,7 +1462,7 @@
       return;
     }
 
-    const myProducts = state.products.filter((p) => p.storeId === myStore.id);
+    const myProducts = state.products.filter((p) => String(p.storeId) === String(myStore.id));
     if (myProducts.length === 0) {
       box.hidden = true;
       return;
@@ -1238,8 +1534,15 @@
       }
     });
 
-    $("#registerStoreForm").addEventListener("submit", (e) => {
+    // Crear / actualizar perfil propio en Supabase
+    $("#registerStoreForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!DB || !state.authUser) {
+        showToast("Debes iniciar sesión primero");
+        renderPublishView(false);
+        return;
+      }
+
       const fd = new FormData(e.target);
       const name = String(fd.get("name") || "").trim();
       const sellerType = String(fd.get("sellerType") || "Emprendedor");
@@ -1253,142 +1556,146 @@
           ? "Emprendimiento local con atención directa por WhatsApp."
           : "Tienda local con atención directa por WhatsApp.");
 
-      const initials = name
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((w) => w[0]?.toUpperCase() || "")
-        .join("");
+      const submitBtn = $("#saveSellerBtn");
+      const prevText = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Guardando...";
 
-      const existing = getMyStore();
-      if (existing) {
-        existing.name = name;
-        existing.sellerType = sellerType;
-        existing.initials = initials || "IP";
-        existing.category = category;
-        existing.whatsapp = whatsapp;
-        existing.address = address;
-        existing.description = description;
-        saveState();
+      try {
+        const existing = getMyStore();
+        const payload = {
+          name,
+          seller_type: sellerType,
+          category,
+          whatsapp,
+          address,
+          description
+        };
+
+        let result;
+        if (existing && existing.isRemote) {
+          result = await DB.from("sellers")
+            .update(payload)
+            .eq("id", existing.id)
+            .eq("user_id", state.authUser.id)
+            .select()
+            .single();
+        } else {
+          result = await DB.from("sellers")
+            .insert({ ...payload, user_id: state.authUser.id })
+            .select()
+            .single();
+        }
+
+        if (result.error) {
+          console.error("Supabase seller save error:", result.error);
+          showToast("Error guardando perfil: " + result.error.message);
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevText;
+          return;
+        }
+
+        await syncFromSupabase();
         updateAccountHeader();
-        showToast("Perfil actualizado", "success");
+        showToast(existing ? "Perfil actualizado" : `Perfil "${name}" creado`, "success");
+        submitBtn.disabled = false;
         renderPublishView(false);
-        return;
+      } catch (err) {
+        console.error(err);
+        showToast("Error de conexión al guardar tu perfil");
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevText;
       }
-
-      const palette = ["#1751C5", "#0F766E", "#7C3AED", "#D97706", "#0284C7", "#BE123C"];
-      const newStore = {
-        id: "my-store-" + Date.now(),
-        name,
-        sellerType,
-        initials: initials || "IP",
-        color: palette[state.stores.length % palette.length],
-        category,
-        district: "Trujillo",
-        address,
-        rating: 5.0,
-        reviews: 1,
-        whatsapp,
-        schedule: "Previa coordinación",
-        verified: false,
-        featured: true,
-        description
-      };
-
-      state.stores.unshift(newStore);
-      state.myStoreId = newStore.id;
-      saveState();
-      updateAccountHeader();
-      showToast(`Perfil "${newStore.name}" creado`, "success");
-      renderPublishView(false);
     });
 
-    $("#publishProductForm").addEventListener("submit", (e) => {
+    // Publicar producto con subida de foto a Supabase Storage
+    $("#publishProductForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const myStore = getMyStore();
-      if (!myStore) {
+      if (!DB || !state.authUser || !myStore) {
         renderPublishView(false);
         return;
       }
 
-      const fd = new FormData(e.target);
+      const form = e.target;
+      const fd = new FormData(form);
       const name = String(fd.get("name") || "").trim();
       const unit = String(fd.get("unit") || "").trim();
       const price = Number(fd.get("price"));
       const category = String(fd.get("category") || myStore.category || "supermercados");
-      const description = String(fd.get("description") || "").trim();
+      const description =
+        String(fd.get("description") || "").trim() || `Publicado por ${myStore.name} en iPlaza.`;
 
-      const catEmoji = {
-        supermercados: "🛒",
-        moda: "👕",
-        tecnologia: "📱",
-        hogar: "🏠",
-        belleza: "🧴",
-        deportes: "⚽",
-        juguetes: "🎁",
-        restaurantes: "🍽️",
-        mas: "✨"
-      };
+      const submitBtn = form.querySelector('button[type="submit"]');
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Publicando...";
 
-      const newProduct = {
-        id: "prod-" + Date.now(),
-        name,
-        unit,
-        price,
-        oldPrice: null,
-        isOffer: false,
-        featured: true,
-        category,
-        storeId: myStore.id,
-        image: state.pendingProductImage || "",
-        emoji: catEmoji[category] || "🛍️",
-        description: description || `Publicado por ${myStore.name} en Trujillo.`,
-        comparisons: [{ storeId: myStore.id, price, note: "Publicado hoy" }]
-      };
+      try {
+        let imageUrl = "";
 
-      state.products.unshift(newProduct);
-      saveState();
-      e.target.reset();
-      resetProductImageUpload();
-      window.location.href = `producto.html?id=${encodeURIComponent(newProduct.id)}`;
+        // 1) Subir foto al bucket público "product-images" si se seleccionó una
+        if (state.pendingProductBlob) {
+          const filePath = `${myStore.id}/${Date.now()}.jpg`;
+          const uploadRes = await DB.storage
+            .from(STORAGE_BUCKET)
+            .upload(filePath, state.pendingProductBlob, {
+              contentType: "image/jpeg",
+              upsert: false
+            });
+
+          if (uploadRes.error) {
+            console.warn("Supabase storage upload error:", uploadRes.error);
+            showToast("Aviso: no se pudo subir la foto (" + uploadRes.error.message + ")");
+          } else {
+            const { data: pub } = DB.storage.from(STORAGE_BUCKET).getPublicUrl(filePath);
+            imageUrl = pub?.publicUrl || "";
+          }
+        }
+
+        // 2) Insertar producto en la tabla "products"
+        const insertRes = await DB.from("products")
+          .insert({
+            seller_id: myStore.id,
+            name,
+            unit,
+            price,
+            category,
+            image_url: imageUrl || null,
+            description
+          })
+          .select()
+          .single();
+
+        if (insertRes.error) {
+          console.error("Supabase product insert error:", insertRes.error);
+          showToast("No se pudo publicar: " + insertRes.error.message);
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Publicar ahora";
+          return;
+        }
+
+        form.reset();
+        resetProductImageUpload();
+        showToast("¡Producto publicado!", "success");
+        window.location.href = `producto.html?id=${encodeURIComponent(insertRes.data.id)}`;
+      } catch (err) {
+        console.error(err);
+        showToast("Error de conexión al publicar");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Publicar ahora";
+      }
     });
   }
 
   // =========================================================================
-  // MODALES COMUNES (UBICACIÓN, CUENTA) Y BUSCADOR GLOBAL
+  // MODAL DE CUENTA (SUPABASE AUTH + MIS PUBLICACIONES + CHATS)
   // =========================================================================
-  function renderLocationModal() {
-    const allOption = `
-      <button type="button" class="district-option-btn ${state.selectedDistrictId === "all" ? "is-active" : ""}" data-pick-district="all">
-        <div>
-          <strong style="display:block">Todo Trujillo</strong>
-          <small style="color:var(--text-muted)">Ver todos los distritos</small>
-        </div>
-        <span style="font-weight:800;color:var(--blue-600)">${state.selectedDistrictId === "all" ? "✓" : "›"}</span>
-      </button>
-    `;
-
-    $("#districtModalList").innerHTML =
-      allOption +
-      BASE.districts
-        .map((d) => {
-          const count = state.stores.filter((s) => s.district === d.name).length;
-          return `
-        <button type="button" class="district-option-btn ${d.id === state.selectedDistrictId ? "is-active" : ""}" data-pick-district="${escapeHtml(d.id)}">
-          <div>
-            <strong style="display:block">${escapeHtml(d.name)}</strong>
-            <small style="color:var(--text-muted)">${count > 0 ? `${count} vendedor(es)` : "Sin publicaciones aún"}</small>
-          </div>
-          <span style="font-weight:800;color:var(--blue-600)">${d.id === state.selectedDistrictId ? "✓" : "›"}</span>
-        </button>
-      `;
-        })
-        .join("");
-  }
-
   function openAccountModal() {
     const body = $("#accountModalBody");
     const myStore = getMyStore();
-    const myProducts = myStore ? state.products.filter((p) => p.storeId === myStore.id) : [];
+    const myProducts = myStore
+      ? state.products.filter((p) => String(p.storeId) === String(myStore.id))
+      : [];
 
     const chatsHtml =
       state.recentChats.length === 0
@@ -1407,7 +1714,7 @@
             )
             .join("");
 
-    if (myStore) {
+    if (state.authUser && myStore) {
       const myProductsHtml =
         myProducts.length === 0
           ? `<p style="color:var(--text-muted);font-size:0.83rem;margin:0 0 12px">Aún no tienes publicaciones.</p>`
@@ -1438,7 +1745,7 @@
             <span class="store-avatar" style="background:${escapeHtml(myStore.color)};width:40px;height:40px;font-size:0.8rem">${escapeHtml(myStore.initials)}</span>
             <div>
               <strong>${escapeHtml(myStore.name)}</strong>
-              <small>📍 ${escapeHtml(myStore.district)}</small>
+              <small>${escapeHtml(myStore.sellerType || "Emprendedor")} · ${escapeHtml(state.authUser.email || "")}</small>
             </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
@@ -1455,28 +1762,63 @@
         ${chatsHtml}
       `;
 
-      $("#accountLogoutBtn").addEventListener("click", () => {
-        state.myStoreId = null;
-        saveState();
-        updateAccountHeader();
-        closeAllModals();
-        showToast("Sesión cerrada");
-        if (PAGE === "publish") renderPublishView(false);
-        else if (PAGE === "home") renderHomePage();
-        else if (PAGE === "products") renderProductsCatalog();
-      });
-    } else {
+      $("#accountLogoutBtn").addEventListener("click", handleLogout);
+    } else if (state.authUser) {
       body.innerHTML = `
-        <p class="modal-helper">Crea tu perfil de vendedor para publicar y administrar tus productos.</p>
+        <div class="owner-identity-bar">
+          <div class="owner-identity-info">
+            <div>
+              <strong>${escapeHtml(state.authUser.email || "Cuenta activa")}</strong>
+              <small>Aún no has creado tu perfil de vendedor</small>
+            </div>
+          </div>
+          <button type="button" class="btn-link-inline" id="accountLogoutBtn" style="color:#B91C1C">Salir</button>
+        </div>
         <a href="publicar.html" class="btn-primary btn-full" style="margin-bottom:18px">Crear mi perfil de vendedor</a>
         <h4 style="margin:0 0 8px;font-size:0.9rem">💬 Últimos chats</h4>
         ${chatsHtml}
       `;
+      $("#accountLogoutBtn").addEventListener("click", handleLogout);
+    } else {
+      body.innerHTML = `
+        <div id="accountAuthContainer"></div>
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-soft)">
+          <h4 style="margin:0 0 8px;font-size:0.9rem">💬 Últimos chats</h4>
+          ${chatsHtml}
+        </div>
+      `;
+      renderAuthWidget($("#accountAuthContainer"), () => {
+        closeAllModals();
+        if (PAGE === "publish") renderPublishView(false);
+        else if (PAGE === "home") renderHomePage();
+        else if (PAGE === "products") renderProductsCatalog();
+        else if (PAGE === "stores") renderStoresList();
+        else if (PAGE === "store") renderStorePage();
+      });
     }
 
     openModal("accountModal");
   }
 
+  async function handleLogout() {
+    if (DB) {
+      await DB.auth.signOut();
+    }
+    state.authUser = null;
+    state.myStoreId = null;
+    updateAccountHeader();
+    closeAllModals();
+    showToast("Sesión cerrada");
+    if (PAGE === "publish") renderPublishView(false);
+    else if (PAGE === "home") renderHomePage();
+    else if (PAGE === "products") renderProductsCatalog();
+    else if (PAGE === "stores") renderStoresList();
+    else if (PAGE === "store") renderStorePage();
+  }
+
+  // =========================================================================
+  // BUSCADOR Y EVENTOS GLOBALES
+  // =========================================================================
   function renderSearchSuggestions(query) {
     const box = $("#searchSuggestions");
     if (!box) return;
@@ -1491,7 +1833,7 @@
       .slice(0, 4);
 
     const matchedStores = state.stores
-      .filter((s) => s.name.toLowerCase().includes(q) || s.district.toLowerCase().includes(q))
+      .filter((s) => s.name.toLowerCase().includes(q))
       .slice(0, 3);
 
     if (matchedProducts.length === 0 && matchedStores.length === 0) {
@@ -1516,7 +1858,7 @@
               }
               <span>
                 <span class="suggestion-name">${escapeHtml(p.name)}</span>
-                <span class="suggestion-meta">${escapeHtml(store.name)} · ${escapeHtml(store.district)}</span>
+                <span class="suggestion-meta">${escapeHtml(store.name)}</span>
               </span>
             </span>
             <span class="suggestion-price">${formatPEN(p.price)}</span>
@@ -1536,7 +1878,7 @@
             <span class="store-avatar" style="background:${escapeHtml(s.color)};width:28px;height:28px;font-size:0.68rem">${escapeHtml(s.initials)}</span>
             <span>
               <span class="suggestion-name">${escapeHtml(s.name)}</span>
-              <span class="suggestion-meta">📍 ${escapeHtml(s.district)}</span>
+              <span class="suggestion-meta">${escapeHtml(s.sellerType || "Tienda local")}</span>
             </span>
           </span>
           <span class="suggestion-price">Ver ›</span>
@@ -1571,34 +1913,10 @@
         return;
       }
 
-      const pickDistrict = e.target.closest("[data-pick-district]");
-      if (pickDistrict) {
-        state.selectedDistrictId = pickDistrict.dataset.pickDistrict;
-        const d = getDistrictById(state.selectedDistrictId);
-        $("#currentDistrictLabel").textContent = d.shortName;
-        saveState();
-        closeAllModals();
-        if (PAGE === "home") {
-          renderHomePage();
-          showToast(`Mostrando: ${d.name}`, "success");
-        } else if (PAGE === "products") {
-          renderProductsCatalog();
-          showToast(`Mostrando: ${d.name}`, "success");
-        } else {
-          window.location.href = "productos.html";
-        }
-        return;
-      }
-
       if (!e.target.closest("#searchWrapper")) {
         const box = $("#searchSuggestions");
         if (box) box.hidden = true;
       }
-    });
-
-    $("#openLocationBtn")?.addEventListener("click", () => {
-      renderLocationModal();
-      openModal("locationModal");
     });
 
     $("#openAccountBtn")?.addEventListener("click", openAccountModal);
@@ -1658,10 +1976,13 @@
   // =========================================================================
   // ARRANQUE POR PÁGINA
   // =========================================================================
-  function init() {
-    loadState();
+  async function init() {
+    loadLocalPrefs();
     mountSharedChrome();
     bindGlobalEvents();
+
+    await syncFromSupabase();
+    updateAccountHeader();
 
     if (PAGE === "home") initHomePage();
     else if (PAGE === "products") initProductsPage();
