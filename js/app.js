@@ -40,7 +40,9 @@
     recentChats: [],
     pendingProductImage: "",
     pendingProductBlob: null,
-    supabaseReady: false
+    supabaseReady: false,
+    authBanner: null, // { type: 'error'|'success'|'info', text: '' }
+    passwordRecoveryMode: false
   };
 
   const $ = (sel, ctx = document) => ctx.querySelector(sel);
@@ -527,18 +529,209 @@
     document.body.style.overflow = "hidden";
   }
 
+  function getAuthRedirectUrl() {
+    try {
+      return new URL("publicar.html", window.location.href).href;
+    } catch {
+      return window.location.origin + "/publicar.html";
+    }
+  }
+
+  function inspectAuthUrlHash() {
+    const rawHash = window.location.hash || "";
+    if (!rawHash || rawHash.length < 2) return;
+    const params = new URLSearchParams(rawHash.slice(1));
+    const errorCode = params.get("error_code");
+    const errorDesc = params.get("error_description");
+    const type = params.get("type");
+    const hasAccessToken = Boolean(params.get("access_token"));
+
+    if (errorCode || errorDesc) {
+      if (errorCode === "otp_expired") {
+        state.authBanner = {
+          type: "error",
+          text: "El enlace de confirmación venció o ya fue usado. Ingresa tu correo abajo para reenviar uno nuevo o inicia sesión si ya confirmaste."
+        };
+      } else {
+        state.authBanner = {
+          type: "error",
+          text: "El enlace de verificación no es válido. Solicita uno nuevo o inicia sesión."
+        };
+      }
+      window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+    } else if (type === "recovery") {
+      state.passwordRecoveryMode = true;
+      state.authBanner = {
+        type: "info",
+        text: "Elige una nueva contraseña para tu cuenta de iPlaza."
+      };
+    } else if (hasAccessToken && (type === "signup" || type === "email")) {
+      state.authBanner = {
+        type: "success",
+        text: "¡Correo confirmado con éxito! Ya puedes continuar en iPlaza."
+      };
+    }
+  }
+
   // =========================================================================
   // COMPONENTES REUTILIZABLES (AUTH FORM Y TARJETAS)
   // =========================================================================
+  const EYE_OPEN_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  const EYE_CLOSED_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.94 10.94 0 0112 19c-7 0-11-7-11-7a21.8 21.8 0 015.06-5.94M9.9 4.24A10.9 10.9 0 0112 5c7 0 11 7 11 7a21.8 21.8 0 01-2.67 3.88M1 1l22 22" stroke-linecap="round"/><path d="M14.12 14.12a3 3 0 01-4.24-4.24"/></svg>`;
+
+  function wirePasswordToggles(root) {
+    $$(".btn-toggle-pass", root).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = btn.parentElement.querySelector("input");
+        if (!input) return;
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        btn.innerHTML = show ? EYE_CLOSED_SVG : EYE_OPEN_SVG;
+        btn.setAttribute("aria-label", show ? "Ocultar contraseña" : "Ver contraseña");
+      });
+    });
+  }
+
+  function renderPasswordInputHTML(name, labelText, placeholder, autocomplete, extraLabelRight = "") {
+    return `
+      <label>
+        <span class="auth-row-between">
+          <span>${labelText}</span>
+          ${extraLabelRight}
+        </span>
+        <span class="password-field-wrap">
+          <input type="password" name="${escapeHtml(name)}" required minlength="6" placeholder="${escapeHtml(placeholder)}" autocomplete="${escapeHtml(autocomplete)}" />
+          <button type="button" class="btn-toggle-pass" aria-label="Ver contraseña" title="Mostrar u ocultar contraseña">
+            ${EYE_OPEN_SVG}
+          </button>
+        </span>
+      </label>
+    `;
+  }
+
   function renderAuthWidget(containerEl, onSuccess) {
-    let mode = "login"; // login | signup
+    let mode = state.passwordRecoveryMode ? "update-password" : "login"; // login | signup | forgot | update-password
+    let lastSignupEmail = "";
 
     function draw() {
+      const bannerHtml = state.authBanner
+        ? `<div class="auth-feedback is-${escapeHtml(state.authBanner.type)}" style="margin-bottom:12px">${escapeHtml(state.authBanner.text)}</div>`
+        : "";
+
+      if (mode === "update-password") {
+        containerEl.innerHTML = `
+          ${bannerHtml}
+          <p class="modal-helper">Ingresa y confirma tu nueva contraseña (mínimo 6 caracteres).</p>
+          <form class="stack-form" id="updatePasswordForm">
+            ${renderPasswordInputHTML("password", "Nueva contraseña *", "Mínimo 6 caracteres", "new-password")}
+            ${renderPasswordInputHTML("confirmPassword", "Confirmar nueva contraseña *", "Repite tu nueva contraseña", "new-password")}
+            <div id="authFormFeedback" class="auth-feedback is-error" hidden></div>
+            <button type="submit" class="btn-primary btn-full" id="authSubmitBtn">Guardar nueva contraseña</button>
+          </form>
+        `;
+        wirePasswordToggles(containerEl);
+        const form = $("#updatePasswordForm", containerEl);
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const fd = new FormData(form);
+          const password = String(fd.get("password") || "");
+          const confirm = String(fd.get("confirmPassword") || "");
+          const fb = $("#authFormFeedback", containerEl);
+          const btn = $("#authSubmitBtn", containerEl);
+          fb.hidden = true;
+
+          if (password !== confirm) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = "Las contraseñas no coinciden.";
+            fb.hidden = false;
+            return;
+          }
+
+          btn.disabled = true;
+          btn.textContent = "Guardando...";
+          const { error } = await DB.auth.updateUser({ password });
+          if (error) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = translateAuthError(error.message);
+            fb.hidden = false;
+            btn.disabled = false;
+            btn.textContent = "Guardar nueva contraseña";
+            return;
+          }
+
+          state.passwordRecoveryMode = false;
+          state.authBanner = null;
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          await syncFromSupabase();
+          updateAccountHeader();
+          showToast("¡Contraseña actualizada!", "success");
+          if (typeof onSuccess === "function") onSuccess();
+        });
+        return;
+      }
+
+      if (mode === "forgot") {
+        containerEl.innerHTML = `
+          ${bannerHtml}
+          <p class="modal-helper">Escribe tu correo registrado y te enviaremos un enlace para crear una nueva contraseña.</p>
+          <form class="stack-form" id="forgotPasswordForm">
+            <label>Correo electrónico *
+              <input type="email" name="email" required placeholder="tu@correo.com" autocomplete="email" />
+            </label>
+            <div id="authFormFeedback" class="auth-feedback is-error" hidden></div>
+            <button type="submit" class="btn-primary btn-full" id="authSubmitBtn">Enviar enlace de recuperación</button>
+            <button type="button" class="btn-secondary btn-full" id="backToLoginBtn">← Volver a iniciar sesión</button>
+          </form>
+        `;
+
+        $("#backToLoginBtn", containerEl).addEventListener("click", () => {
+          mode = "login";
+          draw();
+        });
+
+        const form = $("#forgotPasswordForm", containerEl);
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const email = String(new FormData(form).get("email") || "").trim();
+          const fb = $("#authFormFeedback", containerEl);
+          const btn = $("#authSubmitBtn", containerEl);
+          fb.hidden = true;
+          btn.disabled = true;
+          btn.textContent = "Enviando enlace...";
+
+          const { error } = await DB.auth.resetPasswordForEmail(email, {
+            redirectTo: getAuthRedirectUrl()
+          });
+
+          if (error) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = translateAuthError(error.message);
+            fb.hidden = false;
+            btn.disabled = false;
+            btn.textContent = "Enviar enlace de recuperación";
+            return;
+          }
+
+          fb.className = "auth-feedback is-success";
+          fb.textContent = "Te enviamos un enlace a tu correo. Ábrelo desde este navegador para restablecer tu contraseña.";
+          fb.hidden = false;
+          btn.disabled = false;
+          btn.textContent = "Enviar enlace de recuperación";
+        });
+        return;
+      }
+
+      const forgotLinkHtml =
+        mode === "login"
+          ? `<button type="button" class="auth-link-btn" id="openForgotBtn">¿Olvidaste tu contraseña?</button>`
+          : "";
+
       containerEl.innerHTML = `
         <div class="quick-filter-pills" style="margin-bottom:14px">
           <button type="button" class="filter-pill ${mode === "login" ? "is-active" : ""}" data-auth-mode="login">Iniciar sesión</button>
           <button type="button" class="filter-pill ${mode === "signup" ? "is-active" : ""}" data-auth-mode="signup">Crear cuenta</button>
         </div>
+        ${bannerHtml}
         <p class="modal-helper">
           ${
             mode === "login"
@@ -548,23 +741,84 @@
         </p>
         <form class="stack-form" id="supabaseAuthForm">
           <label>Correo electrónico *
-            <input type="email" name="email" required placeholder="tu@correo.com" autocomplete="email" />
+            <input type="email" name="email" required value="${escapeHtml(lastSignupEmail)}" placeholder="tu@correo.com" autocomplete="email" />
           </label>
-          <label>Contraseña * (mínimo 6 caracteres)
-            <input type="password" name="password" required minlength="6" placeholder="••••••••" autocomplete="${mode === "login" ? "current-password" : "new-password"}" />
-          </label>
-          <div id="authFormError" style="color:#B91C1C;font-size:0.82rem;font-weight:700" hidden></div>
+          ${renderPasswordInputHTML(
+            "password",
+            "Contraseña *",
+            mode === "signup" ? "Mínimo 6 caracteres" : "Tu contraseña",
+            mode === "login" ? "current-password" : "new-password",
+            forgotLinkHtml
+          )}
+          ${
+            mode === "signup"
+              ? renderPasswordInputHTML("confirmPassword", "Confirmar contraseña *", "Repite tu contraseña", "new-password")
+              : ""
+          }
+          ${
+            mode === "signup"
+              ? `
+            <label class="auth-terms-check">
+              <input type="checkbox" name="acceptTerms" required />
+              <span>Acepto los <button type="button" class="auth-link-btn" id="openTermsFromSignup">términos y normas de iPlaza</button> (las compras se acuerdan directamente entre comprador y vendedor).</span>
+            </label>
+          `
+              : ""
+          }
+          <div id="authFormFeedback" class="auth-feedback is-error" hidden></div>
+          <div id="resendConfirmWrap" ${state.authBanner?.type === "error" ? "" : "hidden"}>
+            <button type="button" class="btn-secondary btn-full" id="resendConfirmBtn">Reenviar correo de confirmación</button>
+          </div>
           <button type="submit" class="btn-primary btn-full" id="authSubmitBtn">
             ${mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar"}
           </button>
         </form>
       `;
 
+      wirePasswordToggles(containerEl);
+
       $$("[data-auth-mode]", containerEl).forEach((btn) => {
         btn.addEventListener("click", () => {
           mode = btn.dataset.authMode;
+          state.authBanner = null;
           draw();
         });
+      });
+
+      $("#openForgotBtn", containerEl)?.addEventListener("click", () => {
+        mode = "forgot";
+        state.authBanner = null;
+        draw();
+      });
+
+      $("#openTermsFromSignup", containerEl)?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openModal("safetyModal");
+      });
+
+      const resendBtn = $("#resendConfirmBtn", containerEl);
+      resendBtn?.addEventListener("click", async () => {
+        const emailInput = form.querySelector('input[name="email"]');
+        const emailToResend = String(emailInput?.value || lastSignupEmail || "").trim();
+        if (!emailToResend) {
+          showToast("Escribe tu correo electrónico primero");
+          return;
+        }
+        resendBtn.disabled = true;
+        resendBtn.textContent = "Reenviando...";
+        const { error } = await DB.auth.resend({
+          type: "signup",
+          email: emailToResend,
+          options: { emailRedirectTo: getAuthRedirectUrl() }
+        });
+        resendBtn.disabled = false;
+        resendBtn.textContent = "Reenviar correo de confirmación";
+        if (error) {
+          showToast("No se pudo reenviar: " + translateAuthError(error.message));
+        } else {
+          showToast("Correo de confirmación reenviado. Revisa tu bandeja o spam.", "success");
+        }
       });
 
       const form = $("#supabaseAuthForm", containerEl);
@@ -577,10 +831,31 @@
         const fd = new FormData(form);
         const email = String(fd.get("email") || "").trim();
         const password = String(fd.get("password") || "");
-        const errBox = $("#authFormError", containerEl);
+        const confirmPassword = String(fd.get("confirmPassword") || "");
+        const acceptTerms = fd.get("acceptTerms") === "on";
+        const fb = $("#authFormFeedback", containerEl);
+        const resendWrap = $("#resendConfirmWrap", containerEl);
         const submitBtn = $("#authSubmitBtn", containerEl);
 
-        errBox.hidden = true;
+        fb.hidden = true;
+        resendWrap.hidden = true;
+        lastSignupEmail = email;
+
+        if (mode === "signup") {
+          if (password !== confirmPassword) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = "Las contraseñas no coinciden. Revísalas usando el ícono de ojo.";
+            fb.hidden = false;
+            return;
+          }
+          if (!acceptTerms) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = "Debes aceptar los términos y normas de iPlaza para crear tu cuenta.";
+            fb.hidden = false;
+            return;
+          }
+        }
+
         submitBtn.disabled = true;
         submitBtn.textContent = mode === "login" ? "Ingresando..." : "Creando cuenta...";
 
@@ -588,33 +863,44 @@
           const res =
             mode === "login"
               ? await DB.auth.signInWithPassword({ email, password })
-              : await DB.auth.signUp({ email, password });
+              : await DB.auth.signUp({
+                  email,
+                  password,
+                  options: { emailRedirectTo: getAuthRedirectUrl() }
+                });
 
           if (res.error) {
-            errBox.textContent = translateAuthError(res.error.message);
-            errBox.hidden = false;
+            fb.className = "auth-feedback is-error";
+            fb.textContent = translateAuthError(res.error.message);
+            fb.hidden = false;
+            if (String(res.error.message || "").toLowerCase().includes("email not confirmed")) {
+              resendWrap.hidden = false;
+            }
             submitBtn.disabled = false;
             submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar";
             return;
           }
 
           if (mode === "signup" && !res.data.session) {
-            errBox.style.color = "#166534";
-            errBox.textContent =
-              "Cuenta creada. Revisa tu correo para confirmar tu cuenta y luego inicia sesión.";
-            errBox.hidden = false;
+            fb.className = "auth-feedback is-success";
+            fb.textContent =
+              "¡Cuenta creada! Revisa tu correo (y carpeta de spam) y abre el enlace de confirmación para entrar directo a tu perfil.";
+            fb.hidden = false;
+            resendWrap.hidden = false;
             submitBtn.disabled = false;
             submitBtn.textContent = "Crear cuenta y continuar";
             return;
           }
 
+          state.authBanner = null;
           await syncFromSupabase();
           updateAccountHeader();
           showToast(mode === "login" ? "Sesión iniciada" : "¡Cuenta creada!", "success");
           if (typeof onSuccess === "function") onSuccess();
         } catch (err) {
-          errBox.textContent = "Ocurrió un error al conectar con Supabase. Intenta nuevamente.";
-          errBox.hidden = false;
+          fb.className = "auth-feedback is-error";
+          fb.textContent = "Ocurrió un error al conectar con Supabase. Intenta nuevamente.";
+          fb.hidden = false;
           submitBtn.disabled = false;
           submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar";
         }
@@ -1392,9 +1678,11 @@
     const authStep = ensureAuthStepContainer();
     const myStore = getMyStore();
 
-    // Si hay Supabase configurado y el usuario aún no inicia sesión -> pedir cuenta primero
-    if (DB && !state.authUser) {
-      $("#publishPageTitle").textContent = "Inicia sesión para publicar";
+    // Si viene en modo recuperación de contraseña o sin sesión -> mostrar auth
+    if (DB && (!state.authUser || state.passwordRecoveryMode)) {
+      $("#publishPageTitle").textContent = state.passwordRecoveryMode
+        ? "Restablecer contraseña"
+        : "Inicia sesión para publicar";
       authStep.hidden = false;
       $("#sellerProfileStep").hidden = true;
       $("#publishProductStep").hidden = true;
@@ -1978,8 +2266,23 @@
   // =========================================================================
   async function init() {
     loadLocalPrefs();
+    inspectAuthUrlHash();
     mountSharedChrome();
     bindGlobalEvents();
+
+    if (DB) {
+      DB.auth.onAuthStateChange((event) => {
+        if (event === "PASSWORD_RECOVERY") {
+          state.passwordRecoveryMode = true;
+          state.authBanner = {
+            type: "info",
+            text: "Elige una nueva contraseña para tu cuenta de iPlaza."
+          };
+          if (PAGE === "publish") renderPublishView(false);
+          else openAccountModal();
+        }
+      });
+    }
 
     await syncFromSupabase();
     updateAccountHeader();
@@ -1990,6 +2293,10 @@
     else if (PAGE === "store") renderStorePage();
     else if (PAGE === "product") renderProductPage();
     else if (PAGE === "publish") initPublishPage();
+
+    if (state.authBanner && PAGE !== "publish") {
+      showToast(state.authBanner.text, state.authBanner.type === "success" ? "success" : "info");
+    }
   }
 
   document.addEventListener("DOMContentLoaded", init);
