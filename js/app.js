@@ -10,6 +10,11 @@
   const ADMIN_WHATSAPP = "51926292514"; // WhatsApp de administración y reportes iPlaza
   const ADMIN_EMAIL = "contacto@iplaza.pe";
   const STORAGE_BUCKET = "product-images";
+  const SHOW_DEMO_DATA = false; // Solo datos reales de Supabase (sin datos de prueba)
+  const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+  const MAX_RAW_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB antes de comprimir
+  const MAX_UPLOAD_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB máximo al subir a Supabase Storage
+  const DEMAND_COOLDOWN_MS = 30 * 1000; // 30s entre solicitudes desde el mismo navegador
   const BASE = window.IPLAZA_DATA;
   const PAGE = document.body.dataset.page || "home";
   const DB = window.db || null;
@@ -33,13 +38,19 @@
     quickFilter: "all",
     sortBy: "featured",
     searchQuery: "",
-    stores: [...BASE.stores],
-    products: [...BASE.products],
+    stores: SHOW_DEMO_DATA ? [...BASE.stores] : [],
+    products: SHOW_DEMO_DATA ? [...BASE.products] : [],
+    myAllProducts: [],
+    pendingAdminProducts: [],
+    isAdmin: false,
     authUser: null,
     myStoreId: null,
     recentChats: [],
     pendingProductImage: "",
     pendingProductBlob: null,
+    editingProductId: null,
+    editingExistingImageUrl: "",
+    pendingDeleteId: null,
     supabaseReady: false,
     authBanner: null, // { type: 'error'|'success'|'info', text: '' }
     passwordRecoveryMode: false
@@ -95,7 +106,36 @@
   }
 
   function getProductById(id) {
-    return state.products.find((p) => String(p.id) === String(id)) || null;
+    const sid = String(id);
+    return (
+      state.products.find((p) => String(p.id) === sid) ||
+      state.myAllProducts.find((p) => String(p.id) === sid) ||
+      state.pendingAdminProducts.find((p) => String(p.id) === sid) ||
+      null
+    );
+  }
+
+  function formatRelativeDate(isoStr) {
+    if (!isoStr) return "";
+    const date = new Date(isoStr);
+    if (Number.isNaN(date.getTime())) return "";
+    const diffMs = Date.now() - date.getTime();
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin < 1) return "Publicado hace un momento";
+    if (diffMin < 60) return `Publicado hace ${diffMin} min`;
+    const diffHrs = Math.floor(diffMin / 60);
+    if (diffHrs < 24) return diffHrs === 1 ? "Publicado hace 1 hora" : `Publicado hace ${diffHrs} horas`;
+    const diffDays = Math.floor(diffHrs / 24);
+    if (diffDays === 1) return "Publicado ayer";
+    if (diffDays < 30) return `Publicado hace ${diffDays} días`;
+    return "Publicado el " + date.toLocaleDateString("es-PE", { day: "numeric", month: "short" });
+  }
+
+  function renderStatusBadge(status) {
+    const s = status || "approved";
+    if (s === "pending") return `<span class="status-pill is-pending">🟡 En revisión</span>`;
+    if (s === "rejected") return `<span class="status-pill is-rejected">🔴 Rechazado</span>`;
+    return `<span class="status-pill is-approved">🟢 Publicado</span>`;
   }
 
   function getCategoryById(id) {
@@ -193,6 +233,8 @@
       image: row.image_url || "",
       emoji: CAT_EMOJI[category] || "🛍️",
       description: row.description || "Publicación local en iPlaza.",
+      status: row.status || "approved",
+      createdAt: row.created_at || null,
       comparisons: [{ storeId, price, note: "Publicado en iPlaza" }],
       isRemote: true
     };
@@ -228,8 +270,11 @@
 
   async function syncFromSupabase() {
     if (!DB) {
-      state.stores = [...BASE.stores];
-      state.products = [...BASE.products];
+      state.stores = SHOW_DEMO_DATA ? [...BASE.stores] : [];
+      state.products = SHOW_DEMO_DATA ? [...BASE.products] : [];
+      state.myAllProducts = [];
+      state.pendingAdminProducts = [];
+      state.isAdmin = false;
       return;
     }
 
@@ -238,11 +283,18 @@
       const { data: authData } = await DB.auth.getUser();
       state.authUser = authData?.user || null;
 
-      // 2) Leer vendedores y productos en paralelo
-      const [sellersRes, productsRes] = await Promise.all([
+      // 2) Leer vendedores, productos y rol admin en paralelo
+      const queries = [
         DB.from("sellers").select("*").order("created_at", { ascending: false }),
         DB.from("products").select("*").order("created_at", { ascending: false })
-      ]);
+      ];
+      if (state.authUser) {
+        queries.push(
+          DB.from("admin_users").select("user_id").eq("user_id", state.authUser.id).maybeSingle()
+        );
+      }
+
+      const [sellersRes, productsRes, adminRes] = await Promise.all(queries);
 
       let remoteSellers = [];
       let remoteProducts = [];
@@ -261,10 +313,7 @@
         state.supabaseReady = true;
       }
 
-      // Combinar registros reales de Supabase primero + catálogo base de muestra
-      state.stores = [...remoteSellers, ...BASE.stores];
-      state.products = [...remoteProducts, ...BASE.products];
-      enrichPriceComparisons(state.products);
+      state.isAdmin = Boolean(state.authUser && adminRes && !adminRes.error && adminRes.data);
 
       // Identificar el perfil propio del usuario autenticado
       if (state.authUser) {
@@ -273,15 +322,34 @@
       } else {
         state.myStoreId = null;
       }
+
+      // Solo productos aprobados aparecen en el catálogo público
+      const approvedRemoteProducts = remoteProducts.filter((p) => p.status === "approved");
+      state.myAllProducts = state.myStoreId
+        ? remoteProducts.filter((p) => String(p.storeId) === String(state.myStoreId))
+        : [];
+      state.pendingAdminProducts = state.isAdmin
+        ? remoteProducts.filter((p) => p.status === "pending")
+        : [];
+
+      // Combinar registros reales de Supabase primero + catálogo base de muestra (si SHOW_DEMO_DATA está activo)
+      state.stores = SHOW_DEMO_DATA ? [...remoteSellers, ...BASE.stores] : [...remoteSellers];
+      state.products = SHOW_DEMO_DATA
+        ? [...approvedRemoteProducts, ...BASE.products]
+        : [...approvedRemoteProducts];
+      enrichPriceComparisons(state.products);
     } catch (err) {
       console.warn("Error conectando con Supabase, usando catálogo base:", err);
-      state.stores = [...BASE.stores];
-      state.products = [...BASE.products];
+      state.stores = SHOW_DEMO_DATA ? [...BASE.stores] : [];
+      state.products = SHOW_DEMO_DATA ? [...BASE.products] : [];
+      state.myAllProducts = [];
+      state.pendingAdminProducts = [];
+      state.isAdmin = false;
     }
   }
 
   // =========================================================================
-  // WHATSAPP
+  // WHATSAPP Y MÉTRICAS REALES DE CLICS
   // =========================================================================
   function buildWhatsAppUrl(store, text) {
     return `https://wa.me/${store.whatsapp}?text=${encodeURIComponent(text)}`;
@@ -289,6 +357,23 @@
 
   function buildDefaultProductMessage(prod, store, price) {
     return `Hola ${store.name}, vi "${prod.name}" (${formatPEN(price)}) en iPlaza. ¿Sigue disponible?`;
+  }
+
+  function trackWhatsAppClickInSupabase(store, prod, price) {
+    if (!DB || !store) return;
+    const sellerIdNum = /^\d+$/.test(String(store.id)) ? Number(store.id) : null;
+    const productIdNum = prod && /^\d+$/.test(String(prod.id)) ? Number(prod.id) : null;
+    if (!sellerIdNum && !productIdNum) return; // Ignorar datos de muestra no numéricos
+    DB.from("whatsapp_clicks")
+      .insert({
+        seller_id: sellerIdNum,
+        product_id: productIdNum,
+        price: Number.isFinite(Number(price)) ? Number(price) : null
+      })
+      .then(({ error }) => {
+        if (error) console.debug("whatsapp_clicks:", error.message);
+      })
+      .catch(() => {});
   }
 
   function logRecentChat(store, prod, price) {
@@ -300,6 +385,7 @@
     });
     state.recentChats = state.recentChats.slice(0, 10);
     saveLocalPrefs();
+    trackWhatsAppClickInSupabase(store, prod, price);
   }
 
   // =========================================================================
@@ -475,6 +561,22 @@
               <button type="button" class="icon-close-btn" data-close-modal aria-label="Cerrar">&times;</button>
             </div>
             <div class="modal-body" id="demandModalBody"></div>
+          </div>
+        </div>
+
+        <div class="modal" id="confirmDeleteModal" role="dialog" aria-modal="true" hidden>
+          <div class="modal-dialog modal-sm">
+            <div class="modal-header">
+              <h3>Eliminar publicación</h3>
+              <button type="button" class="icon-close-btn" data-close-modal aria-label="Cerrar">&times;</button>
+            </div>
+            <div class="modal-body">
+              <p class="modal-helper" id="confirmDeleteMessage">¿Seguro que deseas eliminar esta publicación?</p>
+              <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+                <button type="button" class="btn-secondary" data-close-modal>Cancelar</button>
+                <button type="button" class="btn-danger" id="confirmDeleteActionBtn">Sí, eliminar</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -978,7 +1080,8 @@
           <a href="${productUrl}" class="product-title">${escapeHtml(prod.name)}</a>
 
           <div class="product-meta-line">
-            <span>🏪 ${escapeHtml(store.name)}</span>
+            <span class="seller-dot" style="background:${escapeHtml(store.color)}" aria-hidden="true"></span>
+            <span class="product-seller-name">${escapeHtml(store.name)}</span>
           </div>
 
           ${
@@ -993,11 +1096,33 @@
     `;
   }
 
-  async function deleteOwnProduct(productId) {
+  function requestDeleteOwnProduct(productId) {
     const prod = getProductById(productId);
     if (!prod || String(prod.storeId) !== String(state.myStoreId)) {
       showToast("Solo puedes eliminar tus propias publicaciones");
       return;
+    }
+    state.pendingDeleteId = prod.id;
+    const msgEl = $("#confirmDeleteMessage");
+    if (msgEl) {
+      msgEl.innerHTML = `¿Seguro que deseas eliminar <strong>"${escapeHtml(prod.name)}"</strong>? Esta acción no se puede deshacer.`;
+    }
+    openModal("confirmDeleteModal");
+  }
+
+  async function executeDeleteOwnProduct() {
+    const productId = state.pendingDeleteId;
+    if (!productId) return;
+    const prod = getProductById(productId);
+    if (!prod || String(prod.storeId) !== String(state.myStoreId)) {
+      closeAllModals();
+      return;
+    }
+
+    const btn = $("#confirmDeleteActionBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Eliminando...";
     }
 
     if (DB && prod.isRemote) {
@@ -1005,19 +1130,35 @@
       if (error) {
         console.warn("Error eliminando producto:", error);
         showToast("No se pudo eliminar el producto: " + error.message);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Sí, eliminar";
+        }
         return;
       }
     }
 
+    state.pendingDeleteId = null;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Sí, eliminar";
+    }
+    closeAllModals();
+
     state.products = state.products.filter((p) => String(p.id) !== String(productId));
+    state.myAllProducts = state.myAllProducts.filter((p) => String(p.id) !== String(productId));
+    state.pendingAdminProducts = state.pendingAdminProducts.filter((p) => String(p.id) !== String(productId));
     showToast(`"${prod.name}" eliminado`);
 
     if (PAGE === "home") renderHomePage();
     else if (PAGE === "products") renderProductsCatalog();
     else if (PAGE === "store") renderStorePage();
-    else if (PAGE === "publish") renderPublishMyListings();
-    else if (PAGE === "product") window.location.href = "productos.html";
-    if ($("#accountModal") && !$("#accountModal").hidden) openAccountModal();
+    else if (PAGE === "publish") {
+      renderPublishMyListings();
+      renderAdminApprovalPanel();
+    } else if (PAGE === "product") {
+      window.location.href = "productos.html";
+    }
   }
 
   // =========================================================================
@@ -1034,7 +1175,7 @@
     grid.innerHTML = BASE.categories
       .map(
         (cat) => `
-      <a href="productos.html?cat=${encodeURIComponent(cat.id)}" class="category-btn">
+      <a href="productos.html?cat=${encodeURIComponent(cat.id)}" class="category-btn" data-cat="${escapeHtml(cat.id)}">
         <span class="category-circle">${cat.icon}</span>
         <span class="category-label">${escapeHtml(cat.shortName)}</span>
       </a>
@@ -1048,24 +1189,41 @@
     const storesStrip = $("#homeStoresStrip");
 
     if (featuredGrid) {
-      featuredGrid.innerHTML = state.products.slice(0, 8).map(renderProductCardHTML).join("");
+      featuredGrid.innerHTML =
+        state.products.length > 0
+          ? state.products.slice(0, 8).map(renderProductCardHTML).join("")
+          : `<div class="empty-state" style="grid-column:1/-1">
+               <div class="empty-icon">🛍️</div>
+               <h3>Aún no hay productos publicados</h3>
+               <p>Sé el primero en publicar tus productos en iPlaza.</p>
+               <a href="publicar.html" class="btn-primary">+ Publicar ahora</a>
+             </div>`;
     }
 
     if (storesStrip) {
-      storesStrip.innerHTML = state.stores
-        .slice(0, 4)
-        .map(
-          (store) => `
-        <a href="tienda.html?id=${encodeURIComponent(store.id)}" class="store-mini-card">
+      storesStrip.innerHTML =
+        state.stores.length > 0
+          ? state.stores
+              .slice(0, 4)
+              .map(
+                (store) => `
+        <a href="tienda.html?id=${encodeURIComponent(store.id)}" class="store-mini-card" style="--store-accent:${escapeHtml(store.color)}">
           <span class="store-avatar" style="background:${escapeHtml(store.color)}">${escapeHtml(store.initials)}</span>
-          <span style="min-width:0">
-            <span class="store-mini-name">${escapeHtml(store.name)} ${store.verified ? `<span style="color:#1D5FE0">✓</span>` : ""}</span>
+          <span style="min-width:0;flex:1">
+            <span class="store-mini-name">${escapeHtml(store.name)} ${store.verified ? `<span class="verified-check" title="Verificado">✓</span>` : ""}</span>
             <span class="store-mini-meta">${escapeHtml(store.sellerType || "Tienda local")} · <span class="star-gold">★</span> ${store.rating.toFixed(1)}</span>
           </span>
+          <span class="store-mini-arrow" aria-hidden="true">→</span>
         </a>
       `
-        )
-        .join("");
+              )
+              .join("")
+          : `<div class="empty-state" style="grid-column:1/-1">
+               <div class="empty-icon">🏪</div>
+               <h3>Aún no hay vendedores registrados</h3>
+               <p>Crea tu perfil de emprendedor o tienda local gratis en minutos.</p>
+               <a href="publicar.html" class="btn-primary">Crear mi perfil</a>
+             </div>`;
     }
   }
 
@@ -1223,10 +1381,10 @@
       </p>
       <form id="demandRequestForm" class="stack-form">
         <label>¿Qué producto buscas? *
-          <input type="text" name="query" required value="${escapeHtml(initialQuery)}" placeholder="Ej. Cargador iPhone original, Silla ergonómica..." />
+          <input type="text" name="query" required minlength="3" maxlength="250" value="${escapeHtml(initialQuery)}" placeholder="Ej. Cargador iPhone original, Silla ergonómica..." />
         </label>
         <label>Tu WhatsApp (opcional, para avisarte)
-          <input type="tel" name="phone" placeholder="944 123 456" />
+          <input type="tel" name="phone" maxlength="15" pattern="[0-9\s+]{0,15}" placeholder="944 123 456" />
         </label>
         <button type="submit" class="btn-primary btn-full" id="demandSubmitBtn">Enviar solicitud a iPlaza</button>
       </form>
@@ -1236,18 +1394,49 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const query = String(fd.get("query") || "").trim();
-      const phone = String(fd.get("phone") || "").trim();
+      const rawPhone = String(fd.get("phone") || "").replace(/\D/g, "");
       const submitBtn = $("#demandSubmitBtn");
+
+      if (query.length < 3 || query.length > 250) {
+        showToast("Describe el producto con entre 3 y 250 caracteres");
+        return;
+      }
+      if (rawPhone && (rawPhone.length < 9 || rawPhone.length > 15)) {
+        showToast("Ingresa un número de WhatsApp válido (9 a 15 dígitos) o déjalo vacío");
+        return;
+      }
+
+      const lastSent = Number(sessionStorage.getItem("iplaza_last_demand_ts") || 0);
+      const remaining = Math.ceil((DEMAND_COOLDOWN_MS - (Date.now() - lastSent)) / 1000);
+      if (remaining > 0) {
+        showToast(`Espera ${remaining} segundos antes de enviar otra solicitud`);
+        return;
+      }
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Enviando...";
 
       if (DB) {
-        const { error } = await DB.from("demand_requests").insert({ query, phone: phone || null });
+        const { error } = await DB.from("demand_requests").insert({
+          query,
+          phone: rawPhone || null
+        });
         if (error) {
           console.warn("Supabase demand_requests:", error.message);
+          const msg = String(error.message || "").toLowerCase();
+          showToast(
+            msg.includes("rate_limit")
+              ? "Demasiadas solicitudes seguidas. Intenta nuevamente en un minuto."
+              : "No se pudo registrar tu solicitud. Revisa los datos e intenta de nuevo."
+          );
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Enviar solicitud a iPlaza";
+          return;
         }
       }
+
+      sessionStorage.setItem("iplaza_last_demand_ts", String(Date.now()));
+      const phone = rawPhone;
 
       const waMsg = [
         `Hola equipo *iPlaza* 👋, estoy buscando este producto que aún no encuentro en la web:`,
@@ -1286,14 +1475,27 @@
   }
 
   function renderStoresList() {
-    $("#storesDirectoryGrid").innerHTML = state.stores
+    const grid = $("#storesDirectoryGrid");
+    if (!grid) return;
+    if (state.stores.length === 0) {
+      grid.innerHTML = `
+        <div class="empty-state" style="grid-column:1/-1">
+          <div class="empty-icon">🏪</div>
+          <h3>Aún no hay vendedores registrados</h3>
+          <p>Registra tu emprendimiento o tienda local gratis y empieza a vender directo por WhatsApp.</p>
+          <a href="publicar.html" class="btn-primary">+ Registrar mi perfil</a>
+        </div>
+      `;
+      return;
+    }
+    grid.innerHTML = state.stores
       .map((store) => {
         const count = state.products.filter((p) => String(p.storeId) === String(store.id)).length;
         const isMine = Boolean(state.myStoreId && String(store.id) === String(state.myStoreId));
         const storeUrl = `tienda.html?id=${encodeURIComponent(store.id)}`;
         const waUrl = buildWhatsAppUrl(store, `Hola ${store.name}, vi tu perfil en iPlaza y quiero consultar sobre tus productos.`);
         return `
-        <article class="store-card">
+        <article class="store-card" style="--store-accent:${escapeHtml(store.color)}">
           <div class="store-card-top">
             <span class="store-avatar" style="background:${escapeHtml(store.color)};width:46px;height:46px">
               ${escapeHtml(store.initials)}
@@ -1330,7 +1532,17 @@
   function renderStorePage() {
     const id = getParam("id");
     const store = getStoreById(id) || state.stores[0];
-    if (!store) return;
+    if (!store) {
+      $("#storeDetailContainer").innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">🏪</div>
+          <h3>Vendedor no encontrado</h3>
+          <p>Este perfil aún no existe o fue retirado.</p>
+          <a href="vendedores.html" class="btn-primary">Ver vendedores</a>
+        </div>
+      `;
+      return;
+    }
 
     document.title = `${store.name} — iPlaza`;
     const isMine = Boolean(state.myStoreId && String(store.id) === String(state.myStoreId));
@@ -1386,6 +1598,13 @@
 
       <div class="section-header">
         <h2 class="section-title">Publicaciones (${storeProducts.length})</h2>
+        ${
+          !isMine
+            ? `<a class="report-subtle-link" href="https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(
+                `Hola equipo iPlaza, deseo reportar el perfil "${store.name}" (ID: ${store.id}) · ${window.location.href}`
+              )}" target="_blank" rel="noopener">🚩 Reportar perfil</a>`
+            : ""
+        }
       </div>
       ${productsSectionHtml}
     `;
@@ -1448,16 +1667,35 @@
       }
     ];
 
+    const relativeDateStr = formatRelativeDate(prod.createdAt);
+    const reportProductHref = `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(
+      `Hola equipo iPlaza, deseo reportar la publicación "${prod.name}" de ${mainStore.name} (ID: ${prod.id}) · ${window.location.href}`
+    )}`;
+
+    const ownerStatusBanner =
+      isMine && prod.status && prod.status !== "approved"
+        ? `<div class="auth-feedback ${prod.status === "rejected" ? "is-error" : "is-info"}" style="margin-bottom:14px">
+             ${
+               prod.status === "pending"
+                 ? "🟡 Esta publicación está <strong>en revisión por administración</strong>. Solo tú puedes verla hasta que sea aprobada."
+                 : "🔴 Esta publicación fue <strong>rechazada por administración</strong>. Puedes editarla y reenviarla o eliminarla."
+             }
+           </div>`
+        : "";
+
     const contactBoxHtml = isMine
       ? `
         <div class="owner-identity-bar" style="margin-top:10px;margin-bottom:0">
           <div class="owner-identity-info">
             <div>
               <strong>Esta es tu publicación</strong>
-              <small>Puedes compartir este enlace o eliminar el anuncio cuando quieras.</small>
+              <small>Puedes editar el precio, compartir el enlace o eliminarla.</small>
             </div>
           </div>
-          <button type="button" class="btn-remove-img js-delete-own-product" data-product-id="${escapeHtml(prod.id)}">Eliminar</button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <a href="publicar.html?editProduct=${encodeURIComponent(prod.id)}" class="btn-secondary" style="padding:6px 11px;font-size:0.78rem">Editar</a>
+            <button type="button" class="btn-remove-img js-delete-own-product" data-product-id="${escapeHtml(prod.id)}">Eliminar</button>
+          </div>
         </div>
       `
       : `
@@ -1479,6 +1717,9 @@
             <button type="submit" class="btn-whatsapp" style="white-space:nowrap">Enviar</button>
           </form>
         </div>
+        <div style="margin-top:10px;text-align:right">
+          <a href="${escapeHtml(reportProductHref)}" target="_blank" rel="noopener" class="report-subtle-link">🚩 Reportar esta publicación</a>
+        </div>
       `;
 
     container.innerHTML = `
@@ -1493,6 +1734,8 @@
         </button>
       </div>
 
+      ${ownerStatusBanner}
+
       <div class="product-page-card">
         <div class="product-modal-grid">
           <div class="product-modal-media">${mediaHtml}</div>
@@ -1503,7 +1746,9 @@
               ${prod.oldPrice ? `<span class="product-old-price" style="font-size:0.95rem">${formatPEN(prod.oldPrice)}</span>` : ""}
             </div>
             <h1 style="margin:0;font-size:1.35rem">${escapeHtml(prod.name)}</h1>
-            <p style="margin:4px 0 8px;color:var(--text-muted);font-size:0.86rem">${escapeHtml(prod.unit)}</p>
+            <p style="margin:4px 0 8px;color:var(--text-muted);font-size:0.84rem">
+              ${escapeHtml(prod.unit)}${relativeDateStr ? ` · 🕒 ${escapeHtml(relativeDateStr)}` : ""}
+            </p>
             <p style="margin:0 0 10px;color:var(--text-secondary);font-size:0.88rem">${escapeHtml(prod.description || "Publicación local en iPlaza.")}</p>
 
             <div class="seller-inline-bar">
@@ -1638,12 +1883,23 @@
   }
 
   async function handleProductImageFile(file) {
-    if (!file || !file.type.startsWith("image/")) {
-      showToast("Elige una imagen válida (JPG, PNG o WebP)");
+    if (!file || !ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      showToast("Solo se permiten fotos JPG, PNG o WebP");
+      resetProductImageUpload();
+      return;
+    }
+    if (file.size > MAX_RAW_IMAGE_BYTES) {
+      showToast("La foto supera los 5 MB permitidos. Elige una imagen más liviana.");
+      resetProductImageUpload();
       return;
     }
     try {
       const { dataUrl, blob } = await compressImageToJpeg(file);
+      if (!blob || blob.size > MAX_UPLOAD_IMAGE_BYTES) {
+        showToast("La foto procesada excede el límite de 2 MB.");
+        resetProductImageUpload();
+        return;
+      }
       state.pendingProductImage = dataUrl;
       state.pendingProductBlob = blob;
       $("#uploadPreviewImg").src = dataUrl;
@@ -1652,6 +1908,7 @@
       $("#uploadPreview").hidden = false;
     } catch {
       showToast("No se pudo cargar la imagen");
+      resetProductImageUpload();
     }
   }
 
@@ -1719,7 +1976,7 @@
       $("#sellerProfileStep").hidden = false;
       $("#publishProductStep").hidden = true;
     } else {
-      $("#publishPageTitle").textContent = "Publicar producto";
+      $("#publishPageTitle").textContent = state.editingProductId ? "Editar producto" : "Publicar producto";
       $("#ownerIdentityBar").innerHTML = `
         <div class="owner-identity-info">
           <span class="store-avatar" style="background:${escapeHtml(myStore.color)};width:36px;height:36px;font-size:0.74rem">${escapeHtml(myStore.initials)}</span>
@@ -1731,12 +1988,147 @@
         <button type="button" class="btn-link-inline" id="editProfileInlineBtn">Editar perfil</button>
       `;
       $("#editProfileInlineBtn").addEventListener("click", () => renderPublishView(true));
-      $("#publishCategorySelect").value = myStore.category || "supermercados";
+      if (!state.editingProductId) {
+        $("#publishCategorySelect").value = myStore.category || "supermercados";
+      }
       $("#sellerProfileStep").hidden = true;
       $("#publishProductStep").hidden = false;
     }
 
+    renderAdminApprovalPanel();
     renderPublishMyListings();
+  }
+
+  function startEditProduct(productId) {
+    const prod = state.myAllProducts.find((p) => String(p.id) === String(productId));
+    if (!prod) return;
+    state.editingProductId = prod.id;
+    state.editingExistingImageUrl = prod.image || "";
+    state.pendingProductBlob = null;
+    state.pendingProductImage = prod.image || "";
+
+    const pendingSent = $("#pendingSentBox");
+    if (pendingSent) pendingSent.hidden = true;
+    const form = $("#publishProductForm");
+    if (form) form.hidden = false;
+
+    $("#publishPageTitle").textContent = "Editar producto";
+    $("#editProductIdInput").value = prod.id;
+    $("#prodNameInput").value = prod.name || "";
+    $("#publishCategorySelect").value = prod.category || "supermercados";
+    $("#prodPriceInput").value = prod.price != null ? prod.price : "";
+    $("#prodOldPriceInput").value = prod.oldPrice != null ? prod.oldPrice : "";
+    $("#prodUnitInput").value = prod.unit || "";
+    $("#prodDescInput").value = prod.description || "";
+    $("#publishSubmitBtn").textContent = "Guardar cambios y enviar a revisión";
+
+    const editBanner = $("#editModeBanner");
+    if (editBanner) {
+      $("#editModeProductName").textContent = prod.name;
+      editBanner.hidden = false;
+    }
+
+    if (prod.image) {
+      $("#uploadPreviewImg").src = prod.image;
+      $("#uploadFileName").textContent = "Foto actual (sube otra si deseas cambiarla)";
+      $("#uploadPlaceholder").hidden = true;
+      $("#uploadPreview").hidden = false;
+    } else {
+      resetProductImageUpload();
+    }
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function cancelEditProduct() {
+    state.editingProductId = null;
+    state.editingExistingImageUrl = "";
+    const form = $("#publishProductForm");
+    if (form) {
+      form.reset();
+      form.hidden = false;
+    }
+    const idInput = $("#editProductIdInput");
+    if (idInput) idInput.value = "";
+    const editBanner = $("#editModeBanner");
+    if (editBanner) editBanner.hidden = true;
+    const submitBtn = $("#publishSubmitBtn");
+    if (submitBtn) submitBtn.textContent = "Enviar publicación a revisión";
+    const titleEl = $("#publishPageTitle");
+    if (titleEl) titleEl.textContent = "Publicar producto";
+    resetProductImageUpload();
+    if (window.location.search.includes("editProduct=")) {
+      window.history.replaceState({}, document.title, "publicar.html");
+    }
+  }
+
+  async function moderateProduct(productId, newStatus) {
+    if (!DB || !state.isAdmin) return;
+    const label = newStatus === "approved" ? "aprobado" : "rechazado";
+    const { error } = await DB.from("products")
+      .update({ status: newStatus })
+      .eq("id", productId);
+
+    if (error) {
+      console.error("Admin moderate error:", error);
+      showToast("No se pudo actualizar estado: " + error.message);
+      return;
+    }
+
+    await syncFromSupabase();
+    showToast(`Producto ${label} correctamente`, "success");
+    renderAdminApprovalPanel();
+    renderPublishMyListings();
+  }
+
+  function renderAdminApprovalPanel() {
+    const box = $("#adminApprovalBox");
+    const listEl = $("#adminPendingList");
+    const countEl = $("#adminPendingCount");
+    if (!box || !listEl) return;
+
+    if (!state.isAdmin) {
+      box.hidden = true;
+      return;
+    }
+
+    box.hidden = false;
+    const pending = state.pendingAdminProducts || [];
+    if (countEl) {
+      countEl.textContent = `${pending.length} ${pending.length === 1 ? "pendiente" : "pendientes"}`;
+    }
+
+    if (pending.length === 0) {
+      listEl.innerHTML = `<p style="margin:0;font-size:0.86rem;color:var(--text-muted)">✅ No hay publicaciones pendientes por revisar.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = pending
+      .map((p) => {
+        const seller = getStoreById(p.storeId);
+        const sellerLabel = seller ? `${seller.name} (+${seller.whatsapp})` : `Vendedor #${p.storeId}`;
+        return `
+        <div class="admin-pending-row">
+          <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">
+            ${
+              p.image
+                ? `<img src="${escapeHtml(p.image)}" alt="" class="admin-pending-thumb">`
+                : `<span style="font-size:1.8rem">${escapeHtml(p.emoji || "🛍️")}</span>`
+            }
+            <div style="min-width:0">
+              <strong style="display:block;font-size:0.92rem">${escapeHtml(p.name)} — ${formatPEN(p.price)}</strong>
+              <small style="display:block;color:var(--text-muted)">${escapeHtml(p.unit)} · ${escapeHtml(sellerLabel)}</small>
+              ${p.description ? `<small style="display:block;color:var(--text-secondary);margin-top:2px">${escapeHtml(p.description)}</small>` : ""}
+            </div>
+          </div>
+          <div class="admin-pending-actions">
+            <button type="button" class="btn-admin-approve js-admin-approve" data-product-id="${escapeHtml(p.id)}">✓ Aprobar</button>
+            <button type="button" class="btn-admin-reject js-admin-reject" data-product-id="${escapeHtml(p.id)}">✕ Rechazar</button>
+          </div>
+        </div>
+      `;
+      })
+      .join("");
   }
 
   function renderPublishMyListings() {
@@ -1750,7 +2142,10 @@
       return;
     }
 
-    const myProducts = state.products.filter((p) => String(p.storeId) === String(myStore.id));
+    const myProducts = state.myAllProducts.length > 0
+      ? state.myAllProducts
+      : state.products.filter((p) => String(p.storeId) === String(myStore.id));
+
     if (myProducts.length === 0) {
       box.hidden = true;
       return;
@@ -1764,15 +2159,21 @@
         <a href="producto.html?id=${encodeURIComponent(p.id)}" style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
           ${
             p.image
-              ? `<img src="${escapeHtml(p.image)}" alt="" style="width:42px;height:42px;border-radius:8px;object-fit:cover;border:1px solid var(--border-color)">`
+              ? `<img src="${escapeHtml(p.image)}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--border-color)">`
               : `<span style="font-size:1.5rem">${escapeHtml(p.emoji || "🛍️")}</span>`
           }
           <div style="min-width:0">
             <strong style="display:block;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(p.name)}</strong>
-            <small style="color:var(--text-muted)">${formatPEN(p.price)} · ${escapeHtml(p.unit)}</small>
+            <small style="color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px">
+              <span>${formatPEN(p.price)}${p.oldPrice ? ` <s style="opacity:.7">${formatPEN(p.oldPrice)}</s>` : ""} · ${escapeHtml(p.unit)}</span>
+              ${renderStatusBadge(p.status)}
+            </small>
           </div>
         </a>
-        <button type="button" class="btn-remove-img js-delete-own-product" data-product-id="${escapeHtml(p.id)}">Eliminar</button>
+        <div style="display:flex;gap:6px;flex-shrink:0">
+          ${p.isRemote ? `<button type="button" class="btn-edit-sm js-edit-own-product" data-product-id="${escapeHtml(p.id)}">Editar</button>` : ""}
+          <button type="button" class="btn-remove-img js-delete-own-product" data-product-id="${escapeHtml(p.id)}">Eliminar</button>
+        </div>
       </div>
     `
       )
@@ -1781,11 +2182,17 @@
 
   function initPublishPage() {
     const forceEdit = getParam("edit") === "1";
+    const editProdParam = getParam("editProduct");
     renderPublishView(forceEdit);
+    if (editProdParam && getMyStore()) {
+      startEditProduct(editProdParam);
+    }
 
     const imageInput = $("#productImageInput");
     const uploadZone = $("#imageUploadZone");
     const removeImgBtn = $("#removeUploadImgBtn");
+
+    $("#cancelEditProductBtn")?.addEventListener("click", cancelEditProduct);
 
     imageInput.addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
@@ -1811,6 +2218,7 @@
     removeImgBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      state.editingExistingImageUrl = "";
       resetProductImageUpload();
     });
 
@@ -1843,6 +2251,15 @@
         (sellerType === "Emprendedor"
           ? "Emprendimiento local con atención directa por WhatsApp."
           : "Tienda local con atención directa por WhatsApp.");
+
+      if (name.length < 2 || name.length > 120) {
+        showToast("El nombre debe tener entre 2 y 120 caracteres");
+        return;
+      }
+      if (whatsapp.length < 9 || whatsapp.length > 15) {
+        showToast("Ingresa un número de WhatsApp válido (ej. 944 123 456)");
+        return;
+      }
 
       const submitBtn = $("#saveSellerBtn");
       const prevText = submitBtn.textContent;
@@ -1896,7 +2313,7 @@
       }
     });
 
-    // Publicar producto con subida de foto a Supabase Storage
+    // Publicar o editar producto con subida de foto y envío a revisión
     $("#publishProductForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const myStore = getMyStore();
@@ -1907,21 +2324,42 @@
 
       const form = e.target;
       const fd = new FormData(form);
+      const editId = String(fd.get("editProductId") || state.editingProductId || "").trim();
       const name = String(fd.get("name") || "").trim();
       const unit = String(fd.get("unit") || "").trim();
       const price = Number(fd.get("price"));
+      const rawOldPrice = String(fd.get("oldPrice") || "").trim();
+      const oldPrice = rawOldPrice ? Number(rawOldPrice) : null;
       const category = String(fd.get("category") || myStore.category || "supermercados");
       const description =
         String(fd.get("description") || "").trim() || `Publicado por ${myStore.name} en iPlaza.`;
 
-      const submitBtn = form.querySelector('button[type="submit"]');
+      if (name.length < 2 || name.length > 120) {
+        showToast("El nombre del producto debe tener entre 2 y 120 caracteres");
+        return;
+      }
+      if (unit.length < 1 || unit.length > 50) {
+        showToast("El detalle/presentación debe tener entre 1 y 50 caracteres");
+        return;
+      }
+      if (!Number.isFinite(price) || price < 0.5 || price > 100000) {
+        showToast("Ingresa un precio válido entre S/ 0.50 y S/ 100,000");
+        return;
+      }
+      if (oldPrice !== null && (!Number.isFinite(oldPrice) || oldPrice <= price || oldPrice > 100000)) {
+        showToast("El precio anterior debe ser mayor al precio actual (o déjalo vacío)");
+        return;
+      }
+
+      const submitBtn = $("#publishSubmitBtn") || form.querySelector('button[type="submit"]');
+      const prevBtnText = submitBtn.textContent;
       submitBtn.disabled = true;
-      submitBtn.textContent = "Publicando...";
+      submitBtn.textContent = editId ? "Guardando cambios..." : "Enviando a revisión...";
 
       try {
-        let imageUrl = "";
+        let imageUrl = editId ? state.editingExistingImageUrl || "" : "";
 
-        // 1) Subir foto al bucket público "product-images" si se seleccionó una
+        // 1) Subir nueva foto al bucket público "product-images" si se seleccionó una
         if (state.pendingProductBlob) {
           const filePath = `${myStore.id}/${Date.now()}.jpg`;
           const uploadRes = await DB.storage
@@ -1940,37 +2378,85 @@
           }
         }
 
-        // 2) Insertar producto en la tabla "products"
-        const insertRes = await DB.from("products")
-          .insert({
-            seller_id: myStore.id,
-            name,
-            unit,
-            price,
-            category,
-            image_url: imageUrl || null,
-            description
-          })
-          .select()
-          .single();
+        // 2) Insertar o actualizar en la tabla "products"
+        const payload = {
+          name,
+          unit,
+          price,
+          old_price: oldPrice,
+          category,
+          image_url: imageUrl || null,
+          description
+        };
 
-        if (insertRes.error) {
-          console.error("Supabase product insert error:", insertRes.error);
-          showToast("No se pudo publicar: " + insertRes.error.message);
+        const saveRes = editId
+          ? await DB.from("products")
+              .update(payload)
+              .eq("id", editId)
+              .eq("seller_id", myStore.id)
+              .select()
+              .single()
+          : await DB.from("products")
+              .insert({ ...payload, seller_id: myStore.id })
+              .select()
+              .single();
+
+        if (saveRes.error) {
+          console.error("Supabase product save error:", saveRes.error);
+          const errMsg = String(saveRes.error.message || "").toLowerCase();
+          showToast(
+            errMsg.includes("rate_limit")
+              ? "Estás publicando muy rápido. Espera unos segundos y vuelve a intentar."
+              : "No se pudo guardar: " + saveRes.error.message
+          );
           submitBtn.disabled = false;
-          submitBtn.textContent = "Publicar ahora";
+          submitBtn.textContent = prevBtnText;
           return;
         }
 
-        form.reset();
-        resetProductImageUpload();
-        showToast("¡Producto publicado!", "success");
-        window.location.href = `producto.html?id=${encodeURIComponent(insertRes.data.id)}`;
+        const savedProd = saveRes.data;
+        cancelEditProduct();
+        await syncFromSupabase();
+        renderAdminApprovalPanel();
+        renderPublishMyListings();
+        submitBtn.disabled = false;
+
+        if (savedProd && savedProd.status === "pending") {
+          showToast("¡Enviado a revisión de administración!", "success");
+          const sentBox = $("#pendingSentBox");
+          if (sentBox) {
+            const adminPingMsg = `Hola administración iPlaza 👋, acabo de enviar el producto "${name}" (${formatPEN(price)}) desde mi perfil "${myStore.name}" para aprobación.`;
+            sentBox.innerHTML = `
+              <div class="empty-state" style="border-style:solid;border-color:#FDE68A;background:#FFFBEB;padding:22px 18px;margin-top:16px">
+                <div class="empty-icon">🕒</div>
+                <h3 style="color:#92400E">¡Publicación enviada a revisión!</h3>
+                <p style="color:#78350F;margin-bottom:14px">
+                  <strong>"${escapeHtml(name)}"</strong> fue recibido correctamente. Aparecerá en el catálogo público apenas administración lo apruebe.
+                </p>
+                <div class="empty-actions-row">
+                  <a class="btn-whatsapp" href="https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(adminPingMsg)}" target="_blank" rel="noopener">
+                    💬 Avisar a administración
+                  </a>
+                  <button type="button" class="btn-secondary" id="publishAnotherBtn">Publicar otro producto</button>
+                </div>
+              </div>
+            `;
+            sentBox.hidden = false;
+            form.hidden = true;
+            $("#publishAnotherBtn")?.addEventListener("click", () => {
+              sentBox.hidden = true;
+              form.hidden = false;
+            });
+          }
+        } else {
+          showToast(editId ? "¡Cambios guardados!" : "¡Producto publicado!", "success");
+          window.location.href = `producto.html?id=${encodeURIComponent(savedProd.id)}`;
+        }
       } catch (err) {
         console.error(err);
-        showToast("Error de conexión al publicar");
+        showToast("Error de conexión al guardar la publicación");
         submitBtn.disabled = false;
-        submitBtn.textContent = "Publicar ahora";
+        submitBtn.textContent = prevBtnText;
       }
     });
   }
@@ -1981,9 +2467,18 @@
   function openAccountModal() {
     const body = $("#accountModalBody");
     const myStore = getMyStore();
-    const myProducts = myStore
-      ? state.products.filter((p) => String(p.storeId) === String(myStore.id))
-      : [];
+    const myProducts =
+      myStore && state.myAllProducts.length > 0
+        ? state.myAllProducts
+        : myStore
+        ? state.products.filter((p) => String(p.storeId) === String(myStore.id))
+        : [];
+
+    const adminShortcutHtml = state.isAdmin
+      ? `<a href="publicar.html#adminApprovalBox" class="btn-primary btn-full" style="margin-bottom:14px;background:var(--blue-900)">
+           🛡️ Panel de Administración (${state.pendingAdminProducts.length} pendientes)
+         </a>`
+      : "";
 
     const chatsHtml =
       state.recentChats.length === 0
@@ -2018,16 +2513,20 @@
                 }
                 <div style="min-width:0">
                   <strong style="display:block;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(p.name)}</strong>
-                  <small style="color:var(--text-muted)">${formatPEN(p.price)}</small>
+                  <small style="color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap">${formatPEN(p.price)} ${renderStatusBadge(p.status)}</small>
                 </div>
               </a>
-              <button type="button" class="btn-remove-img js-delete-own-product" data-product-id="${escapeHtml(p.id)}">Eliminar</button>
+              <div style="display:flex;gap:6px;flex-shrink:0">
+                ${p.isRemote ? `<a href="publicar.html?editProduct=${encodeURIComponent(p.id)}" class="btn-edit-sm">Editar</a>` : ""}
+                <button type="button" class="btn-remove-img js-delete-own-product" data-product-id="${escapeHtml(p.id)}">Eliminar</button>
+              </div>
             </div>
           `
               )
               .join("");
 
       body.innerHTML = `
+        ${adminShortcutHtml}
         <div class="owner-identity-bar">
           <div class="owner-identity-info">
             <span class="store-avatar" style="background:${escapeHtml(myStore.color)};width:40px;height:40px;font-size:0.8rem">${escapeHtml(myStore.initials)}</span>
@@ -2053,6 +2552,7 @@
       $("#accountLogoutBtn").addEventListener("click", handleLogout);
     } else if (state.authUser) {
       body.innerHTML = `
+        ${adminShortcutHtml}
         <div class="owner-identity-bar">
           <div class="owner-identity-info">
             <div>
@@ -2094,6 +2594,9 @@
     }
     state.authUser = null;
     state.myStoreId = null;
+    state.isAdmin = false;
+    state.myAllProducts = [];
+    state.pendingAdminProducts = [];
     updateAccountHeader();
     closeAllModals();
     showToast("Sesión cerrada");
@@ -2192,7 +2695,31 @@
 
       const delOwn = e.target.closest(".js-delete-own-product");
       if (delOwn) {
-        deleteOwnProduct(delOwn.dataset.productId);
+        requestDeleteOwnProduct(delOwn.dataset.productId);
+        return;
+      }
+
+      const editOwn = e.target.closest(".js-edit-own-product");
+      if (editOwn) {
+        if (PAGE === "publish") {
+          startEditProduct(editOwn.dataset.productId);
+        } else {
+          window.location.href = `publicar.html?editProduct=${encodeURIComponent(editOwn.dataset.productId)}`;
+        }
+        return;
+      }
+
+      const approveBtn = e.target.closest(".js-admin-approve");
+      if (approveBtn) {
+        approveBtn.disabled = true;
+        moderateProduct(approveBtn.dataset.productId, "approved");
+        return;
+      }
+
+      const rejectBtn = e.target.closest(".js-admin-reject");
+      if (rejectBtn) {
+        rejectBtn.disabled = true;
+        moderateProduct(rejectBtn.dataset.productId, "rejected");
         return;
       }
 
@@ -2207,6 +2734,7 @@
       }
     });
 
+    $("#confirmDeleteActionBtn")?.addEventListener("click", executeDeleteOwnProduct);
     $("#openAccountBtn")?.addEventListener("click", openAccountModal);
     $("#openSafetyModalBtn")?.addEventListener("click", () => openModal("safetyModal"));
     $("#openContactModalBtn")?.addEventListener("click", () => openModal("contactModal"));
@@ -2261,6 +2789,40 @@
     );
   }
 
+  function renderSkeletonsBeforeSync() {
+    const productSkeletons = (n) =>
+      Array.from({ length: n })
+        .map(
+          () => `
+        <div class="skeleton-card" aria-hidden="true">
+          <div class="skeleton-media shimmer"></div>
+          <div class="skeleton-body">
+            <div class="skeleton-line is-short shimmer"></div>
+            <div class="skeleton-line shimmer"></div>
+            <div class="skeleton-line is-mid shimmer"></div>
+            <div class="skeleton-btn shimmer"></div>
+          </div>
+        </div>`
+        )
+        .join("");
+
+    if (PAGE === "home") {
+      renderCategoriesLinks();
+      const fg = $("#homeFeaturedGrid");
+      if (fg) fg.innerHTML = productSkeletons(4);
+    } else if (PAGE === "products") {
+      const pg = $("#productsPageGrid");
+      if (pg) pg.innerHTML = productSkeletons(8);
+    } else if (PAGE === "stores") {
+      const sg = $("#storesDirectoryGrid");
+      if (sg) {
+        sg.innerHTML = Array.from({ length: 6 })
+          .map(() => `<div class="skeleton-store shimmer" aria-hidden="true"></div>`)
+          .join("");
+      }
+    }
+  }
+
   // =========================================================================
   // ARRANQUE POR PÁGINA
   // =========================================================================
@@ -2269,6 +2831,7 @@
     inspectAuthUrlHash();
     mountSharedChrome();
     bindGlobalEvents();
+    renderSkeletonsBeforeSync();
 
     if (DB) {
       DB.auth.onAuthStateChange((event) => {

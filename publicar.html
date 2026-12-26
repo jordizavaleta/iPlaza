@@ -4,13 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#1751C5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="iPlaza" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Publicar en iPlaza — Vende gratis en Trujillo" />
+  <meta property="og:description" content="Crea tu perfil de emprendedor o tienda local y publica tus productos en iPlaza." />
+  <meta property="og:image" content="https://iplazaperu.com/assets/images/hero-trujillo.jpg" />
   <title>Publicar — iPlaza</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="assets/icon-iplaza.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/images/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=2" />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css?v=5" />
 </head>
 <body data-page="publish">
   <div id="siteHeaderMount"></div>
@@ -44,7 +51,7 @@
 
             <div class="form-row">
               <label>Tu nombre o marca *
-                <input type="text" name="name" id="sellerNameInput" required placeholder="Ej. Postres Camila o MiTienda" />
+                <input type="text" name="name" id="sellerNameInput" required minlength="2" maxlength="120" placeholder="Ej. Postres Camila o MiTienda" />
               </label>
               <label>Categoría *
                 <select name="category" id="merchantCategorySelect" required></select>
@@ -52,49 +59,62 @@
             </div>
             <div class="form-row">
               <label>Tu WhatsApp (Perú) *
-                <input type="tel" name="whatsapp" id="sellerWhatsappInput" required placeholder="944 123 456" pattern="[0-9\s+]{9,15}" />
+                <input type="tel" name="whatsapp" id="sellerWhatsappInput" required maxlength="15" placeholder="944 123 456" pattern="[0-9\s+]{9,15}" />
               </label>
               <label>Referencia o dirección (opcional)
-                <input type="text" name="address" id="sellerAddressInput" placeholder="Ej. Entregas coordinadas o Av. Larco 850" />
+                <input type="text" name="address" id="sellerAddressInput" maxlength="180" placeholder="Ej. Entregas coordinadas o Av. Larco 850" />
               </label>
             </div>
             <label>Descripción breve (opcional)
-              <textarea name="description" id="sellerDescInput" rows="2" placeholder="¿Qué ofreces?"></textarea>
+              <textarea name="description" id="sellerDescInput" rows="2" maxlength="500" placeholder="¿Qué ofreces?"></textarea>
             </label>
             <button type="submit" class="btn-primary btn-full" id="saveSellerBtn">Crear mi perfil y continuar</button>
           </form>
         </div>
 
-        <!-- Paso 2: Publicar producto en mi perfil -->
+        <!-- Paso 2: Publicar o editar producto en mi perfil -->
         <div id="publishProductStep" hidden>
           <div class="owner-identity-bar" id="ownerIdentityBar"></div>
 
+          <div class="approval-notice-banner" id="approvalNoticeBanner">
+            🛡️ Por seguridad de la comunidad, cada publicación pasa por una <strong>revisión rápida de administración</strong> antes de aparecer en el catálogo público.
+          </div>
+
+          <div class="edit-mode-banner" id="editModeBanner" hidden>
+            <span>✏️ Editando: <strong id="editModeProductName"></strong></span>
+            <button type="button" class="btn-link-inline" id="cancelEditProductBtn">Cancelar edición</button>
+          </div>
+
           <form id="publishProductForm" class="stack-form">
+            <input type="hidden" name="editProductId" id="editProductIdInput" value="" />
             <div class="form-row">
               <label>¿Qué vendes? *
-                <input type="text" name="name" required placeholder="Ej. Arroz Costeño 5 kg" />
-              </label>
-              <label>Precio (S/) *
-                <input type="number" name="price" step="0.10" min="0.50" required placeholder="22.50" />
-              </label>
-            </div>
-            <div class="form-row">
-              <label>Detalle / Presentación *
-                <input type="text" name="unit" required placeholder="Ej. Nuevo · Bolsa 5 kg" />
+                <input type="text" name="name" id="prodNameInput" required minlength="2" maxlength="120" placeholder="Ej. Arroz Costeño 5 kg" />
               </label>
               <label>Categoría *
                 <select name="category" id="publishCategorySelect" required></select>
               </label>
             </div>
+            <div class="form-row">
+              <label>Precio actual (S/) *
+                <input type="number" name="price" id="prodPriceInput" step="0.10" min="0.50" max="100000" required placeholder="22.50" />
+              </label>
+              <label>Precio anterior (opcional, para oferta)
+                <input type="number" name="oldPrice" id="prodOldPriceInput" step="0.10" min="0.50" max="100000" placeholder="Ej. 28.00 (muestra Oferta)" />
+              </label>
+            </div>
+            <label>Detalle / Presentación *
+              <input type="text" name="unit" id="prodUnitInput" required minlength="1" maxlength="50" placeholder="Ej. Nuevo · Bolsa 5 kg · Talla M" />
+            </label>
 
             <div class="upload-field">
-              <span class="upload-field-label">Foto del producto</span>
+              <span class="upload-field-label">Foto del producto (JPG, PNG o WebP · máx. 5 MB)</span>
               <label class="image-upload-zone" id="imageUploadZone" for="productImageInput">
-                <input type="file" id="productImageInput" name="imageFile" accept="image/*" hidden />
+                <input type="file" id="productImageInput" name="imageFile" accept="image/jpeg,image/png,image/webp" hidden />
                 <div class="upload-placeholder" id="uploadPlaceholder">
                   <span class="upload-icon" aria-hidden="true">📷</span>
                   <strong>Subir foto o imagen del producto</strong>
-                  <small>Toca o arrastra una imagen (JPG, PNG, WebP)</small>
+                  <small>Toca o arrastra una imagen (JPG, PNG o WebP · máx. 5 MB)</small>
                 </div>
                 <div class="upload-preview" id="uploadPreview" hidden>
                   <img id="uploadPreviewImg" src="" alt="Vista previa" />
@@ -107,12 +127,27 @@
             </div>
 
             <label>Descripción breve
-              <textarea name="description" rows="2" placeholder="Estado, marca o detalle relevante..."></textarea>
+              <textarea name="description" id="prodDescInput" rows="2" maxlength="600" placeholder="Estado, marca o detalle relevante..."></textarea>
             </label>
-            <button type="submit" class="btn-primary btn-full">Publicar ahora</button>
+            <button type="submit" class="btn-primary btn-full" id="publishSubmitBtn">Enviar publicación a revisión</button>
           </form>
+
+          <!-- Confirmación visual tras enviar a revisión -->
+          <div class="pending-sent-box" id="pendingSentBox" hidden></div>
         </div>
       </div>
+
+      <!-- Panel de Administración (solo visible si la cuenta está autorizada en Supabase admin_users) -->
+      <section class="admin-panel-box" id="adminApprovalBox" hidden>
+        <div class="admin-panel-header">
+          <div>
+            <span class="admin-badge-pill">🛡️ Administración iPlaza</span>
+            <h2 class="section-title" style="font-size:1.18rem;margin-top:6px">Productos pendientes de aprobación</h2>
+          </div>
+          <span class="admin-pending-count" id="adminPendingCount">0 pendientes</span>
+        </div>
+        <div id="adminPendingList"></div>
+      </section>
 
       <!-- Mis publicaciones en la página de Publicar -->
       <section class="my-listings-box" id="publishMyListingsBox" hidden>
@@ -125,17 +160,10 @@
   <div id="siteFooterMount"></div>
 
 
-      <!--conexion a Supabase -->
+  <!-- Conexión a Supabase -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/supabase.js"></script>
   <script src="js/data.js"></script>
-  <script src="js/app.js?v=2"></script>
-    <!--conexion a Supabase -->
-
-
-
-
-  <script src="js/data.js"></script>
-  <script src="js/app.js?v=2"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

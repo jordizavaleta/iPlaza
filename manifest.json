@@ -1,18 +1,29 @@
 {
   "name": "iPlaza — Encuentra lo que buscas.",
   "short_name": "iPlaza",
-  "description": "Plataforma digital local de Trujillo para descubrir productos, comparar precios y comprar en comercios trujillanos.",
+  "description": "Descubre productos, compara precios locales y contacta directo por WhatsApp con emprendedores y tiendas en Trujillo.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#F3F6FB",
+  "background_color": "#F7F5EF",
   "theme_color": "#1751C5",
   "lang": "es-PE",
   "icons": [
     {
+      "src": "assets/images/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/images/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
       "src": "assets/icon-iplaza.svg",
       "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/svg+xml"
     }
   ]
 }
