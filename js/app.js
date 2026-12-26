@@ -399,19 +399,19 @@
       headerMount.outerHTML = `
         <header class="site-header" id="siteHeader">
           <div class="container header-inner">
+            <button type="button" class="auth-header-back-btn" id="authOnlyBackBtn" aria-label="Volver atrás" title="Volver atrás">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+
             <a href="index.html" class="brand" aria-label="iPlaza Inicio">
               <div class="brand-icon" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none">
-                  <rect width="48" height="48" rx="12" fill="url(#iplazaBagGrad)"/>
-                  <path d="M16.5 18V14.5C16.5 10.36 19.86 7 24 7C28.14 7 31.5 10.36 31.5 14.5V18" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
-                  <path d="M11.5 18H36.5L38.8 38.2C39 40.3 37.35 42 35.25 42H12.75C10.65 42 9 40.3 9.2 38.2L11.5 18Z" fill="#FFFFFF" fill-opacity="0.18" stroke="#FFFFFF" stroke-width="2.4" stroke-linejoin="round"/>
-                  <path d="M18.5 27C20.4 30 27.6 30 29.5 27" stroke="#FACC15" stroke-width="2.8" stroke-linecap="round"/>
-                  <defs>
-                    <linearGradient id="iplazaBagGrad" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#276FF0"/>
-                      <stop offset="1" stop-color="#1443AB"/>
-                    </linearGradient>
-                  </defs>
+                  <rect width="48" height="48" rx="12" fill="#FFFFFF"/>
+                  <path d="M16.5 18V14.5C16.5 10.36 19.86 7 24 7C28.14 7 31.5 10.36 31.5 14.5V18" stroke="#1877F2" stroke-width="3.2" stroke-linecap="round"/>
+                  <path d="M11.5 18H36.5L38.8 38.2C39 40.3 37.35 42 35.25 42H12.75C10.65 42 9 40.3 9.2 38.2L11.5 18Z" fill="#E7F3FF" stroke="#1877F2" stroke-width="2.5" stroke-linejoin="round"/>
+                  <path d="M18.5 27C20.4 30 27.6 30 29.5 27" stroke="#1877F2" stroke-width="2.8" stroke-linecap="round"/>
                 </svg>
               </div>
               <div class="brand-text">
@@ -1172,6 +1172,20 @@
   function renderCategoriesLinks() {
     const grid = $("#categoriesGrid");
     if (!grid) return;
+    if (PAGE === "products") {
+      grid.innerHTML = BASE.categories
+        .map(
+          (cat) => `
+        <button type="button" class="category-btn ${state.selectedCategory === cat.id ? "is-active" : ""}" data-cat="${escapeHtml(cat.id)}">
+          <span class="category-circle">${cat.icon}</span>
+          <span class="category-label">${escapeHtml(cat.shortName)}</span>
+        </button>
+      `
+        )
+        .join("");
+      return;
+    }
+
     grid.innerHTML = BASE.categories
       .map(
         (cat) => `
@@ -1182,6 +1196,13 @@
     `
       )
       .join("");
+  }
+
+  function syncCategoryCardsActive() {
+    if (PAGE !== "products") return;
+    $$("#categoriesGrid .category-btn").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.cat === state.selectedCategory);
+    });
   }
 
   function renderHomePage() {
@@ -1255,10 +1276,22 @@
       catSelect.value = catParam;
     }
 
+    renderCategoriesLinks();
     renderProductsCatalog();
 
     catSelect.addEventListener("change", (e) => {
       state.selectedCategory = e.target.value;
+      syncCategoryCardsActive();
+      renderProductsCatalog();
+    });
+
+    $("#categoriesGrid")?.addEventListener("click", (e) => {
+      const btn = e.target.closest(".category-btn[data-cat]");
+      if (!btn) return;
+      const chosen = btn.dataset.cat;
+      state.selectedCategory = state.selectedCategory === chosen ? "all" : chosen;
+      catSelect.value = state.selectedCategory;
+      syncCategoryCardsActive();
       renderProductsCatalog();
     });
 
@@ -1277,6 +1310,7 @@
       if (input) input.value = "";
       if ($("#searchClear")) $("#searchClear").hidden = true;
       $$("[data-quick-filter]").forEach((p) => p.classList.toggle("is-active", p.dataset.quickFilter === "all"));
+      syncCategoryCardsActive();
       renderProductsCatalog();
       if (window.location.search) {
         window.history.replaceState({}, "", "productos.html");
@@ -1935,19 +1969,22 @@
     const authStep = ensureAuthStepContainer();
     const myStore = getMyStore();
 
-    // Si viene en modo recuperación de contraseña o sin sesión -> mostrar auth
+    // Si viene en modo recuperación de contraseña o sin sesión -> mostrar SOLO formulario auth + botón retroceder
     if (DB && (!state.authUser || state.passwordRecoveryMode)) {
+      document.body.classList.add("is-auth-only");
       $("#publishPageTitle").textContent = state.passwordRecoveryMode
         ? "Restablecer contraseña"
-        : "Inicia sesión para publicar";
+        : "Inicia sesión o crea tu cuenta";
       authStep.hidden = false;
       $("#sellerProfileStep").hidden = true;
       $("#publishProductStep").hidden = true;
       renderAuthWidget(authStep, () => renderPublishView(false));
+      renderAdminApprovalPanel();
       renderPublishMyListings();
       return;
     }
 
+    document.body.classList.remove("is-auth-only");
     authStep.hidden = true;
 
     if (!myStore || forceEdit) {
@@ -2181,6 +2218,14 @@
   }
 
   function initPublishPage() {
+    $("#authOnlyBackBtn")?.addEventListener("click", () => {
+      if (document.referrer && document.referrer.startsWith(window.location.origin) && !document.referrer.includes("publicar.html")) {
+        window.history.back();
+      } else {
+        window.location.href = "index.html";
+      }
+    });
+
     const forceEdit = getParam("edit") === "1";
     const editProdParam = getParam("editProduct");
     renderPublishView(forceEdit);
@@ -2811,6 +2856,7 @@
       const fg = $("#homeFeaturedGrid");
       if (fg) fg.innerHTML = productSkeletons(4);
     } else if (PAGE === "products") {
+      renderCategoriesLinks();
       const pg = $("#productsPageGrid");
       if (pg) pg.innerHTML = productSkeletons(8);
     } else if (PAGE === "stores") {

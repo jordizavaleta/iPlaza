@@ -4,8 +4,8 @@
   "description": "Descubre productos, compara precios locales y contacta directo por WhatsApp con emprendedores y tiendas en Trujillo.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#F7F5EF",
-  "theme_color": "#1751C5",
+  "background_color": "#F0F2F5",
+  "theme_color": "#1877F2",
   "lang": "es-PE",
   "icons": [
     {
