@@ -823,6 +823,148 @@
         return;
       }
 
+      if (mode === "verify-otp") {
+        containerEl.innerHTML = `
+          <div class="otp-verify-head">
+            <span class="otp-badge">✉️ Verifica tu correo</span>
+            <p class="modal-helper" style="margin:8px 0 0">
+              Ingresa el código de <strong>6 dígitos</strong> que enviamos a<br>
+              <strong>${escapeHtml(lastSignupEmail)}</strong>
+              <span style="display:block;font-size:0.78rem;color:var(--text-muted);margin-top:3px">(Si no lo ves, revisa tu carpeta de Spam o Promociones)</span>
+            </p>
+          </div>
+          <form class="stack-form" id="verifyOtpForm" style="margin-top:14px">
+            <label style="text-align:center">Código de verificación *
+              <input
+                type="text"
+                name="otpCode"
+                id="otpCodeInput"
+                class="otp-code-input"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="8"
+                required
+                placeholder="000000"
+              />
+            </label>
+            <div id="authFormFeedback" class="auth-feedback is-error" hidden></div>
+            <button type="submit" class="btn-primary btn-full" id="verifyOtpBtn">Confirmar código</button>
+            <div class="otp-secondary-actions">
+              <button type="button" class="btn-secondary btn-full" id="resendOtpBtn">Reenviar código</button>
+              <button type="button" class="auth-link-btn" id="backFromOtpBtn">← Cambiar correo o volver</button>
+            </div>
+          </form>
+        `;
+
+        const otpInput = $("#otpCodeInput", containerEl);
+        const fb = $("#authFormFeedback", containerEl);
+        const verifyBtn = $("#verifyOtpBtn", containerEl);
+        const resendBtn = $("#resendOtpBtn", containerEl);
+        let resendTimer = null;
+
+        otpInput?.focus();
+        otpInput?.addEventListener("input", () => {
+          otpInput.value = otpInput.value.replace(/\D/g, "").slice(0, 8);
+        });
+
+        const startResendCooldown = (seconds = 60) => {
+          if (!resendBtn) return;
+          let left = seconds;
+          resendBtn.disabled = true;
+          resendBtn.textContent = `Reenviar código (${left}s)`;
+          if (resendTimer) clearInterval(resendTimer);
+          resendTimer = setInterval(() => {
+            left -= 1;
+            if (left <= 0) {
+              clearInterval(resendTimer);
+              resendTimer = null;
+              resendBtn.disabled = false;
+              resendBtn.textContent = "Reenviar código";
+            } else {
+              resendBtn.textContent = `Reenviar código (${left}s)`;
+            }
+          }, 1000);
+        };
+
+        $("#backFromOtpBtn", containerEl)?.addEventListener("click", () => {
+          if (resendTimer) clearInterval(resendTimer);
+          mode = "signup";
+          state.authBanner = null;
+          draw();
+        });
+
+        resendBtn?.addEventListener("click", async () => {
+          if (!lastSignupEmail) return;
+          fb.hidden = true;
+          resendBtn.disabled = true;
+          resendBtn.textContent = "Reenviando...";
+          const { error } = await DB.auth.resend({
+            type: "signup",
+            email: lastSignupEmail
+          });
+          if (error) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = translateAuthError(error.message);
+            fb.hidden = false;
+            resendBtn.disabled = false;
+            resendBtn.textContent = "Reenviar código";
+          } else {
+            fb.className = "auth-feedback is-success";
+            fb.textContent = "Nuevo código enviado. Revisa tu correo (o Spam).";
+            fb.hidden = false;
+            startResendCooldown(60);
+          }
+        });
+
+        $("#verifyOtpForm", containerEl)?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const code = String(otpInput?.value || "").replace(/\D/g, "");
+          fb.hidden = true;
+
+          if (code.length < 6) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = "Ingresa el código completo de 6 dígitos.";
+            fb.hidden = false;
+            otpInput?.focus();
+            return;
+          }
+
+          verifyBtn.disabled = true;
+          verifyBtn.textContent = "Verificando código...";
+
+          try {
+            const { data, error } = await DB.auth.verifyOtp({
+              email: lastSignupEmail,
+              token: code,
+              type: "signup"
+            });
+
+            if (error) {
+              fb.className = "auth-feedback is-error";
+              fb.textContent = translateAuthError(error.message);
+              fb.hidden = false;
+              verifyBtn.disabled = false;
+              verifyBtn.textContent = "Confirmar código";
+              return;
+            }
+
+            if (resendTimer) clearInterval(resendTimer);
+            state.authBanner = null;
+            await syncFromSupabase();
+            updateAccountHeader();
+            showToast("¡Cuenta verificada con éxito!", "success");
+            if (typeof onSuccess === "function") onSuccess();
+          } catch {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = "Error de conexión al verificar el código. Intenta de nuevo.";
+            fb.hidden = false;
+            verifyBtn.disabled = false;
+            verifyBtn.textContent = "Confirmar código";
+          }
+        });
+        return;
+      }
+
       const forgotLinkHtml =
         mode === "login"
           ? `<button type="button" class="auth-link-btn" id="openForgotBtn">¿Olvidaste tu contraseña?</button>`
@@ -838,7 +980,7 @@
           ${
             mode === "login"
               ? "Ingresa con tu correo y contraseña para administrar tus publicaciones."
-              : "Crea tu cuenta gratuita en iPlaza para publicar tus productos de forma segura."
+              : "Crea tu cuenta gratuita en iPlaza. Te enviaremos un código de 6 dígitos a tu correo para confirmarla aquí mismo."
           }
         </p>
         <form class="stack-form" id="supabaseAuthForm">
@@ -869,10 +1011,10 @@
           }
           <div id="authFormFeedback" class="auth-feedback is-error" hidden></div>
           <div id="resendConfirmWrap" ${state.authBanner?.type === "error" ? "" : "hidden"}>
-            <button type="button" class="btn-secondary btn-full" id="resendConfirmBtn">Reenviar correo de confirmación</button>
+            <button type="button" class="btn-secondary btn-full" id="goToOtpFromLoginBtn">Ingresar código de verificación</button>
           </div>
           <button type="submit" class="btn-primary btn-full" id="authSubmitBtn">
-            ${mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar"}
+            ${mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y recibir código"}
           </button>
         </form>
       `;
@@ -899,31 +1041,21 @@
         openModal("safetyModal");
       });
 
-      const resendBtn = $("#resendConfirmBtn", containerEl);
-      resendBtn?.addEventListener("click", async () => {
+      const form = $("#supabaseAuthForm", containerEl);
+
+      $("#goToOtpFromLoginBtn", containerEl)?.addEventListener("click", () => {
         const emailInput = form.querySelector('input[name="email"]');
-        const emailToResend = String(emailInput?.value || lastSignupEmail || "").trim();
-        if (!emailToResend) {
+        const typedEmail = String(emailInput?.value || lastSignupEmail || "").trim();
+        if (!typedEmail) {
           showToast("Escribe tu correo electrónico primero");
           return;
         }
-        resendBtn.disabled = true;
-        resendBtn.textContent = "Reenviando...";
-        const { error } = await DB.auth.resend({
-          type: "signup",
-          email: emailToResend,
-          options: { emailRedirectTo: getAuthRedirectUrl() }
-        });
-        resendBtn.disabled = false;
-        resendBtn.textContent = "Reenviar correo de confirmación";
-        if (error) {
-          showToast("No se pudo reenviar: " + translateAuthError(error.message));
-        } else {
-          showToast("Correo de confirmación reenviado. Revisa tu bandeja o spam.", "success");
-        }
+        lastSignupEmail = typedEmail;
+        mode = "verify-otp";
+        state.authBanner = null;
+        draw();
       });
 
-      const form = $("#supabaseAuthForm", containerEl);
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!DB) {
@@ -959,17 +1091,13 @@
         }
 
         submitBtn.disabled = true;
-        submitBtn.textContent = mode === "login" ? "Ingresando..." : "Creando cuenta...";
+        submitBtn.textContent = mode === "login" ? "Ingresando..." : "Enviando código...";
 
         try {
           const res =
             mode === "login"
               ? await DB.auth.signInWithPassword({ email, password })
-              : await DB.auth.signUp({
-                  email,
-                  password,
-                  options: { emailRedirectTo: getAuthRedirectUrl() }
-                });
+              : await DB.auth.signUp({ email, password });
 
           if (res.error) {
             fb.className = "auth-feedback is-error";
@@ -979,18 +1107,15 @@
               resendWrap.hidden = false;
             }
             submitBtn.disabled = false;
-            submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar";
+            submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y recibir código";
             return;
           }
 
           if (mode === "signup" && !res.data.session) {
-            fb.className = "auth-feedback is-success";
-            fb.textContent =
-              "¡Cuenta creada! Revisa tu correo (y carpeta de spam) y abre el enlace de confirmación para entrar directo a tu perfil.";
-            fb.hidden = false;
-            resendWrap.hidden = false;
-            submitBtn.disabled = false;
-            submitBtn.textContent = "Crear cuenta y continuar";
+            mode = "verify-otp";
+            state.authBanner = null;
+            showToast("Código de 6 dígitos enviado a tu correo", "success");
+            draw();
             return;
           }
 
@@ -1004,7 +1129,7 @@
           fb.textContent = "Ocurrió un error al conectar con Supabase. Intenta nuevamente.";
           fb.hidden = false;
           submitBtn.disabled = false;
-          submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y continuar";
+          submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y recibir código";
         }
       });
     }
@@ -1016,7 +1141,13 @@
     const m = String(msg || "").toLowerCase();
     if (m.includes("invalid login")) return "Correo o contraseña incorrectos.";
     if (m.includes("already registered")) return "Este correo ya está registrado. Prueba iniciar sesión.";
-    if (m.includes("email not confirmed")) return "Tu correo aún no ha sido confirmado. Revisa tu bandeja de entrada.";
+    if (m.includes("email not confirmed")) return "Tu correo aún no ha sido confirmado. Ingresa tu código de verificación.";
+    if (m.includes("token has expired") || m.includes("otp") || m.includes("invalid") && m.includes("token")) {
+      return "El código es incorrecto o ya venció. Revísalo o solicita uno nuevo.";
+    }
+    if (m.includes("rate limit") || m.includes("too many")) {
+      return "Se alcanzó el límite temporal de correos. Espera unos minutos e intenta de nuevo.";
+    }
     if (m.includes("password")) return "La contraseña debe tener al menos 6 caracteres.";
     return msg || "No se pudo completar la autenticación.";
   }

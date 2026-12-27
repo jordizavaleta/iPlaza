@@ -2160,6 +2160,46 @@ a {
   color: var(--blue-900);
 }
 
+.otp-verify-head {
+  text-align: center;
+}
+
+.otp-badge {
+  display: inline-block;
+  background: #E7F3FF;
+  color: #1877F2;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+}
+
+.otp-code-input {
+  text-align: center;
+  font-size: 1.65rem !important;
+  font-weight: 800;
+  letter-spacing: 0.42em;
+  padding: 13px 12px 13px 22px !important;
+  font-variant-numeric: tabular-nums;
+  color: #1877F2;
+  border: 2px solid #B6D4FE !important;
+  background: #F8FBFF !important;
+}
+
+.otp-code-input:focus {
+  border-color: #1877F2 !important;
+  background: #FFFFFF !important;
+  box-shadow: 0 0 0 3px rgba(24, 119, 242, 0.16);
+}
+
+.otp-secondary-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
 .publish-page-wrap {
   max-width: 620px;
 }
