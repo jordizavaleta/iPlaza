@@ -2176,10 +2176,10 @@ a {
 
 .otp-code-input {
   text-align: center;
-  font-size: 1.65rem !important;
+  font-size: 1.45rem !important;
   font-weight: 800;
-  letter-spacing: 0.42em;
-  padding: 13px 12px 13px 22px !important;
+  letter-spacing: 0.28em;
+  padding: 13px 10px 13px 16px !important;
   font-variant-numeric: tabular-nums;
   color: #1877F2;
   border: 2px solid #B6D4FE !important;
@@ -2406,11 +2406,68 @@ body.is-auth-only .publish-card-title {
   text-decoration: underline;
 }
 
+.admin-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  background: #FFFFFF;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 5px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-xs);
+}
+
+.admin-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 10px 12px;
+  border-radius: 7px;
+  transition: all var(--transition);
+}
+
+.admin-tab-btn:hover {
+  background: #F0F2F5;
+  color: var(--text-main);
+}
+
+.admin-tab-btn.is-active {
+  background: #1877F2;
+  color: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(24, 119, 242, 0.28);
+}
+
+.admin-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.25);
+  color: inherit;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.admin-tab-btn:not(.is-active) .admin-tab-badge {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
 .admin-panel-box {
-  margin-top: 24px;
+  margin-top: 0;
   background: var(--bg-surface);
   border: 1.5px solid #BFDBFE;
-  border-radius: 22px;
+  border-radius: 12px;
   padding: 22px 24px;
   box-shadow: var(--shadow-sm);
 }

@@ -17,14 +17,36 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=8" />
+  <link rel="stylesheet" href="css/styles.css?v=10" />
 </head>
 <body data-page="publish" class="is-auth-only">
   <div id="siteHeaderMount"></div>
 
   <main class="main-content">
     <div class="container publish-page-wrap">
-      <div class="publish-card">
+      <!-- Selector exclusivo de Administrador (primera impresión: Panel Admin; opción Publicar disponible en 1 clic) -->
+      <div class="admin-mode-tabs" id="adminModeTabs" hidden>
+        <button type="button" class="admin-tab-btn is-active" data-admin-tab="admin" id="adminTabPanelBtn">
+          🛡️ Panel Admin <span class="admin-tab-badge" id="adminTabCount">0</span>
+        </button>
+        <button type="button" class="admin-tab-btn" data-admin-tab="publish" id="adminTabPublishBtn">
+          + Publicar producto
+        </button>
+      </div>
+
+      <!-- Panel de Administración (primera pantalla al ingresar como administrador) -->
+      <section class="admin-panel-box" id="adminApprovalBox" hidden>
+        <div class="admin-panel-header">
+          <div>
+            <span class="admin-badge-pill">🛡️ Administración iPlaza</span>
+            <h2 class="section-title" style="font-size:1.18rem;margin-top:6px">Productos pendientes de aprobación</h2>
+          </div>
+          <span class="admin-pending-count" id="adminPendingCount">0 pendientes</span>
+        </div>
+        <div id="adminPendingList"></div>
+      </section>
+
+      <div class="publish-card" id="publishMainCard">
         <h1 class="publish-card-title" id="publishPageTitle">Inicia sesión o crea tu cuenta</h1>
 
         <!-- Paso 1: Perfil propio de vendedor -->
@@ -137,18 +159,6 @@
         </div>
       </div>
 
-      <!-- Panel de Administración (solo visible si la cuenta está autorizada en Supabase admin_users) -->
-      <section class="admin-panel-box" id="adminApprovalBox" hidden>
-        <div class="admin-panel-header">
-          <div>
-            <span class="admin-badge-pill">🛡️ Administración iPlaza</span>
-            <h2 class="section-title" style="font-size:1.18rem;margin-top:6px">Productos pendientes de aprobación</h2>
-          </div>
-          <span class="admin-pending-count" id="adminPendingCount">0 pendientes</span>
-        </div>
-        <div id="adminPendingList"></div>
-      </section>
-
       <!-- Mis publicaciones en la página de Publicar -->
       <section class="my-listings-box" id="publishMyListingsBox" hidden>
         <h2 class="section-title" style="font-size:1.1rem;margin-bottom:12px">Tus publicaciones</h2>
@@ -164,6 +174,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/supabase.js"></script>
   <script src="js/data.js"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/app.js?v=10"></script>
 </body>
 </html>

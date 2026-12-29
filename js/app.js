@@ -43,6 +43,7 @@
     myAllProducts: [],
     pendingAdminProducts: [],
     isAdmin: false,
+    adminViewMode: "admin", // "admin" | "publish"
     authUser: null,
     myStoreId: null,
     recentChats: [],
@@ -828,7 +829,7 @@
           <div class="otp-verify-head">
             <span class="otp-badge">✉️ Verifica tu correo</span>
             <p class="modal-helper" style="margin:8px 0 0">
-              Ingresa el código de <strong>6 dígitos</strong> que enviamos a<br>
+              Ingresa el código de <strong>8 dígitos</strong> que enviamos a<br>
               <strong>${escapeHtml(lastSignupEmail)}</strong>
               <span style="display:block;font-size:0.78rem;color:var(--text-muted);margin-top:3px">(Si no lo ves, revisa tu carpeta de Spam o Promociones)</span>
             </p>
@@ -844,7 +845,7 @@
                 autocomplete="one-time-code"
                 maxlength="8"
                 required
-                placeholder="000000"
+                placeholder="00000000"
               />
             </label>
             <div id="authFormFeedback" class="auth-feedback is-error" hidden></div>
@@ -921,9 +922,9 @@
           const code = String(otpInput?.value || "").replace(/\D/g, "");
           fb.hidden = true;
 
-          if (code.length < 6) {
+          if (code.length < 8) {
             fb.className = "auth-feedback is-error";
-            fb.textContent = "Ingresa el código completo de 6 dígitos.";
+            fb.textContent = "Ingresa el código completo de 8 dígitos.";
             fb.hidden = false;
             otpInput?.focus();
             return;
@@ -980,7 +981,7 @@
           ${
             mode === "login"
               ? "Ingresa con tu correo y contraseña para administrar tus publicaciones."
-              : "Crea tu cuenta gratuita en iPlaza. Te enviaremos un código de 6 dígitos a tu correo para confirmarla aquí mismo."
+              : "Crea tu cuenta gratuita en iPlaza. Te enviaremos un código de 8 dígitos a tu correo para confirmarla aquí mismo."
           }
         </p>
         <form class="stack-form" id="supabaseAuthForm">
@@ -1114,7 +1115,7 @@
           if (mode === "signup" && !res.data.session) {
             mode = "verify-otp";
             state.authBanner = null;
-            showToast("Código de 6 dígitos enviado a tu correo", "success");
+            showToast("Código de 8 dígitos enviado a tu correo", "success");
             draw();
             return;
           }
@@ -2099,17 +2100,24 @@
 
     const authStep = ensureAuthStepContainer();
     const myStore = getMyStore();
+    const adminTabs = $("#adminModeTabs");
+    const publishMainCard = $("#publishMainCard");
 
-    // Si viene en modo recuperación de contraseña o sin sesión -> mostrar SOLO formulario auth + botón retroceder
+    // Si viene en modo recuperación de contraseña o sin sesión -> mostrar SOLO formulario auth + barra mínima
     if (DB && (!state.authUser || state.passwordRecoveryMode)) {
       document.body.classList.add("is-auth-only");
+      if (adminTabs) adminTabs.hidden = true;
+      if (publishMainCard) publishMainCard.hidden = false;
       $("#publishPageTitle").textContent = state.passwordRecoveryMode
         ? "Restablecer contraseña"
         : "Inicia sesión o crea tu cuenta";
       authStep.hidden = false;
       $("#sellerProfileStep").hidden = true;
       $("#publishProductStep").hidden = true;
-      renderAuthWidget(authStep, () => renderPublishView(false));
+      renderAuthWidget(authStep, () => {
+        state.adminViewMode = "admin";
+        renderPublishView(false);
+      });
       renderAdminApprovalPanel();
       renderPublishMyListings();
       return;
@@ -2117,6 +2125,29 @@
 
     document.body.classList.remove("is-auth-only");
     authStep.hidden = true;
+
+    // Si es administrador: primera impresión = Panel Admin; pestaña "+ Publicar producto" siempre disponible
+    if (state.isAdmin) {
+      if (forceEdit || state.editingProductId) {
+        state.adminViewMode = "publish";
+      }
+      if (adminTabs) {
+        adminTabs.hidden = false;
+        $$("[data-admin-tab]", adminTabs).forEach((btn) => {
+          btn.classList.toggle("is-active", btn.dataset.adminTab === state.adminViewMode);
+        });
+      }
+      if (state.adminViewMode === "admin") {
+        if (publishMainCard) publishMainCard.hidden = true;
+        renderAdminApprovalPanel();
+        if ($("#publishMyListingsBox")) $("#publishMyListingsBox").hidden = true;
+        return;
+      }
+      if (publishMainCard) publishMainCard.hidden = false;
+    } else {
+      if (adminTabs) adminTabs.hidden = true;
+      if (publishMainCard) publishMainCard.hidden = false;
+    }
 
     if (!myStore || forceEdit) {
       const isEdit = Boolean(myStore && forceEdit);
@@ -2253,15 +2284,20 @@
     const box = $("#adminApprovalBox");
     const listEl = $("#adminPendingList");
     const countEl = $("#adminPendingCount");
+    const tabCountEl = $("#adminTabCount");
     if (!box || !listEl) return;
 
-    if (!state.isAdmin) {
+    const pending = state.pendingAdminProducts || [];
+    if (tabCountEl) {
+      tabCountEl.textContent = String(pending.length);
+    }
+
+    if (!state.isAdmin || state.adminViewMode !== "admin") {
       box.hidden = true;
       return;
     }
 
     box.hidden = false;
-    const pending = state.pendingAdminProducts || [];
     if (countEl) {
       countEl.textContent = `${pending.length} ${pending.length === 1 ? "pendiente" : "pendientes"}`;
     }
@@ -2359,6 +2395,15 @@
 
     const forceEdit = getParam("edit") === "1";
     const editProdParam = getParam("editProduct");
+    state.adminViewMode = forceEdit || editProdParam ? "publish" : "admin";
+
+    $("#adminModeTabs")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-admin-tab]");
+      if (!btn) return;
+      state.adminViewMode = btn.dataset.adminTab;
+      renderPublishView(false);
+    });
+
     renderPublishView(forceEdit);
     if (editProdParam && getMyStore()) {
       startEditProduct(editProdParam);
