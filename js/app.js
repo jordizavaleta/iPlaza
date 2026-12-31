@@ -10,6 +10,8 @@
   const ADMIN_WHATSAPP = "51926292514"; // WhatsApp de administración y reportes iPlaza
   const ADMIN_EMAIL = "contacto@iplaza.pe";
   const STORAGE_BUCKET = "product-images";
+  const LEGAL_VERSION = "v1.0";
+  const MAX_PRODUCTS_PER_SELLER = 10;
   const SHOW_DEMO_DATA = false; // Solo datos reales de Supabase (sin datos de prueba)
   const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
   const MAX_RAW_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB antes de comprimir
@@ -377,6 +379,33 @@
       .catch(() => {});
   }
 
+  async function recordLegalConsent({
+    userId = null,
+    email = null,
+    source = "registro_cuenta",
+    termsAccepted = false,
+    privacyAccepted = false,
+    marketingAccepted = false
+  }) {
+    if (!DB) return;
+    try {
+      const { error } = await DB.from("legal_consents").insert({
+        user_id: userId,
+        email: email ? String(email).trim().toLowerCase().slice(0, 255) : null,
+        source,
+        terms_accepted: Boolean(termsAccepted),
+        terms_version: LEGAL_VERSION,
+        privacy_accepted: Boolean(privacyAccepted),
+        privacy_version: LEGAL_VERSION,
+        marketing_accepted: Boolean(marketingAccepted),
+        user_agent: String(navigator.userAgent || "").slice(0, 250)
+      });
+      if (error) console.debug("legal_consents:", error.message);
+    } catch (err) {
+      console.debug("legal_consents:", err);
+    }
+  }
+
   function logRecentChat(store, prod, price) {
     state.recentChats.unshift({
       date: new Date().toLocaleString("es-PE", { dateStyle: "short", timeStyle: "short" }),
@@ -409,10 +438,20 @@
             <a href="index.html" class="brand" aria-label="iPlaza Inicio">
               <div class="brand-icon" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none">
+                  <defs>
+                    <clipPath id="iplazaBagPeruClip">
+                      <path d="M11.5 18H36.5L38.8 38.2C39 40.3 37.35 42 35.25 42H12.75C10.65 42 9 40.3 9.2 38.2L11.5 18Z"/>
+                    </clipPath>
+                  </defs>
                   <rect width="48" height="48" rx="12" fill="#FFFFFF"/>
                   <path d="M16.5 18V14.5C16.5 10.36 19.86 7 24 7C28.14 7 31.5 10.36 31.5 14.5V18" stroke="#1877F2" stroke-width="3.2" stroke-linecap="round"/>
-                  <path d="M11.5 18H36.5L38.8 38.2C39 40.3 37.35 42 35.25 42H12.75C10.65 42 9 40.3 9.2 38.2L11.5 18Z" fill="#E7F3FF" stroke="#1877F2" stroke-width="2.5" stroke-linejoin="round"/>
-                  <path d="M18.5 27C20.4 30 27.6 30 29.5 27" stroke="#1877F2" stroke-width="2.8" stroke-linecap="round"/>
+                  <g clip-path="url(#iplazaBagPeruClip)">
+                    <rect x="8.5" y="17.5" width="10.7" height="25" fill="#D91023"/>
+                    <rect x="19.2" y="17.5" width="9.6" height="25" fill="#FFFFFF"/>
+                    <rect x="28.8" y="17.5" width="10.7" height="25" fill="#D91023"/>
+                  </g>
+                  <path d="M11.5 18H36.5L38.8 38.2C39 40.3 37.35 42 35.25 42H12.75C10.65 42 9 40.3 9.2 38.2L11.5 18Z" fill="none" stroke="#1877F2" stroke-width="2.5" stroke-linejoin="round"/>
+                  <path d="M18.5 27.5C20.4 30.5 27.6 30.5 29.5 27.5" stroke="#1877F2" stroke-width="2.7" stroke-linecap="round"/>
                 </svg>
               </div>
               <div class="brand-text">
@@ -479,6 +518,9 @@
               </p>
             </div>
             <div class="footer-utility-links">
+              <a href="terminos.html" class="footer-util-btn">Términos y condiciones</a>
+              <a href="privacidad.html" class="footer-util-btn">Política de privacidad</a>
+              <a href="cookies.html" class="footer-util-btn">Cookies</a>
               <button type="button" class="footer-util-btn" id="openSafetyModalBtn">Consejos de seguridad</button>
               <button type="button" class="footer-util-btn" id="openContactModalBtn">Contacto</button>
             </div>
@@ -1003,10 +1045,20 @@
           ${
             mode === "signup"
               ? `
-            <label class="auth-terms-check">
-              <input type="checkbox" name="acceptTerms" required />
-              <span>Acepto los <button type="button" class="auth-link-btn" id="openTermsFromSignup">términos y normas de iPlaza</button> (las compras se acuerdan directamente entre comprador y vendedor).</span>
-            </label>
+            <div class="auth-consents-group">
+              <label class="auth-terms-check">
+                <input type="checkbox" name="acceptTerms" required />
+                <span>Acepto los <a href="terminos.html" target="_blank" rel="noopener" class="auth-link-btn">Términos y condiciones</a> de iPlaza. *</span>
+              </label>
+              <label class="auth-terms-check">
+                <input type="checkbox" name="acceptPrivacy" required />
+                <span>Acepto la <a href="privacidad.html" target="_blank" rel="noopener" class="auth-link-btn">Política de privacidad</a> y el tratamiento de mis datos. *</span>
+              </label>
+              <label class="auth-terms-check is-optional">
+                <input type="checkbox" name="acceptMarketing" />
+                <span>Acepto recibir avisos o novedades de iPlaza <small style="color:var(--text-muted)">(opcional)</small>.</span>
+              </label>
+            </div>
           `
               : ""
           }
@@ -1068,6 +1120,8 @@
         const password = String(fd.get("password") || "");
         const confirmPassword = String(fd.get("confirmPassword") || "");
         const acceptTerms = fd.get("acceptTerms") === "on";
+        const acceptPrivacy = fd.get("acceptPrivacy") === "on";
+        const acceptMarketing = fd.get("acceptMarketing") === "on";
         const fb = $("#authFormFeedback", containerEl);
         const resendWrap = $("#resendConfirmWrap", containerEl);
         const submitBtn = $("#authSubmitBtn", containerEl);
@@ -1085,7 +1139,13 @@
           }
           if (!acceptTerms) {
             fb.className = "auth-feedback is-error";
-            fb.textContent = "Debes aceptar los términos y normas de iPlaza para crear tu cuenta.";
+            fb.textContent = "Debes aceptar los Términos y condiciones para crear tu cuenta.";
+            fb.hidden = false;
+            return;
+          }
+          if (!acceptPrivacy) {
+            fb.className = "auth-feedback is-error";
+            fb.textContent = "Debes aceptar la Política de privacidad para crear tu cuenta.";
             fb.hidden = false;
             return;
           }
@@ -1095,10 +1155,24 @@
         submitBtn.textContent = mode === "login" ? "Ingresando..." : "Enviando código...";
 
         try {
+          const acceptedAtIso = new Date().toISOString();
           const res =
             mode === "login"
               ? await DB.auth.signInWithPassword({ email, password })
-              : await DB.auth.signUp({ email, password });
+              : await DB.auth.signUp({
+                  email,
+                  password,
+                  options: {
+                    data: {
+                      terms_accepted: true,
+                      terms_version: LEGAL_VERSION,
+                      privacy_accepted: true,
+                      privacy_version: LEGAL_VERSION,
+                      marketing_accepted: acceptMarketing,
+                      legal_accepted_at: acceptedAtIso
+                    }
+                  }
+                });
 
           if (res.error) {
             fb.className = "auth-feedback is-error";
@@ -1110,6 +1184,17 @@
             submitBtn.disabled = false;
             submitBtn.textContent = mode === "login" ? "Entrar a mi cuenta" : "Crear cuenta y recibir código";
             return;
+          }
+
+          if (mode === "signup") {
+            await recordLegalConsent({
+              userId: res.data?.user?.id || null,
+              email,
+              source: "registro_cuenta",
+              termsAccepted: true,
+              privacyAccepted: true,
+              marketingAccepted: acceptMarketing
+            });
           }
 
           if (mode === "signup" && !res.data.session) {
@@ -1552,6 +1637,10 @@
         <label>Tu WhatsApp (opcional, para avisarte)
           <input type="tel" name="phone" maxlength="15" pattern="[0-9\s+]{0,15}" placeholder="944 123 456" />
         </label>
+        <label class="auth-terms-check">
+          <input type="checkbox" name="acceptPrivacy" required />
+          <span>Acepto la <a href="privacidad.html" target="_blank" rel="noopener" class="auth-link-btn">Política de privacidad</a> para atender mi solicitud. *</span>
+        </label>
         <button type="submit" class="btn-primary btn-full" id="demandSubmitBtn">Enviar solicitud a iPlaza</button>
       </form>
     `;
@@ -1561,7 +1650,13 @@
       const fd = new FormData(e.target);
       const query = String(fd.get("query") || "").trim();
       const rawPhone = String(fd.get("phone") || "").replace(/\D/g, "");
+      const acceptPrivacy = fd.get("acceptPrivacy") === "on";
       const submitBtn = $("#demandSubmitBtn");
+
+      if (!acceptPrivacy) {
+        showToast("Debes aceptar la Política de privacidad para enviar tu solicitud");
+        return;
+      }
 
       if (query.length < 3 || query.length > 250) {
         showToast("Describe el producto con entre 3 y 250 caracteres");
@@ -1599,6 +1694,14 @@
           submitBtn.textContent = "Enviar solicitud a iPlaza";
           return;
         }
+        await recordLegalConsent({
+          userId: state.authUser?.id || null,
+          email: state.authUser?.email || (rawPhone ? `wa:${rawPhone}` : null),
+          source: "solicitud_producto",
+          termsAccepted: false,
+          privacyAccepted: true,
+          marketingAccepted: false
+        });
       }
 
       sessionStorage.setItem("iplaza_last_demand_ts", String(Date.now()));
@@ -2356,6 +2459,10 @@
     }
 
     box.hidden = false;
+    const titleEl = box.querySelector("h2");
+    if (titleEl) {
+      titleEl.textContent = `Tus publicaciones (${myProducts.length} / ${MAX_PRODUCTS_PER_SELLER})`;
+    }
     listEl.innerHTML = myProducts
       .map(
         (p) => `
@@ -2571,6 +2678,10 @@
         showToast("El precio anterior debe ser mayor al precio actual (o déjalo vacío)");
         return;
       }
+      if (!editId && state.myAllProducts.length >= MAX_PRODUCTS_PER_SELLER) {
+        showToast(`Alcanzaste el límite de ${MAX_PRODUCTS_PER_SELLER} publicaciones por perfil. Edita o elimina una existente para subir otra.`);
+        return;
+      }
 
       const submitBtn = $("#publishSubmitBtn") || form.querySelector('button[type="submit"]');
       const prevBtnText = submitBtn.textContent;
@@ -2626,7 +2737,9 @@
           console.error("Supabase product save error:", saveRes.error);
           const errMsg = String(saveRes.error.message || "").toLowerCase();
           showToast(
-            errMsg.includes("rate_limit")
+            errMsg.includes("10 publicaciones")
+              ? `Alcanzaste el límite máximo de ${MAX_PRODUCTS_PER_SELLER} publicaciones por perfil.`
+              : errMsg.includes("rate_limit")
               ? "Estás publicando muy rápido. Espera unos segundos y vuelve a intentar."
               : "No se pudo guardar: " + saveRes.error.message
           );
@@ -2763,7 +2876,7 @@
           </div>
         </div>
 
-        <h4 style="margin:0 0 8px;font-size:0.9rem">Mis publicaciones (${myProducts.length})</h4>
+        <h4 style="margin:0 0 8px;font-size:0.9rem">Mis publicaciones (${myProducts.length} / ${MAX_PRODUCTS_PER_SELLER})</h4>
         <div style="margin-bottom:16px">${myProductsHtml}</div>
 
         <h4 style="margin:0 0 8px;font-size:0.9rem">💬 Últimos chats</h4>
